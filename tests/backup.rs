@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use photos_backup_tool::backup::{self, Progress, Report, Stage};
-use photos_backup_tool::drive::DriveRules;
-use photos_backup_tool::{phone, scan};
+use photos_backup_tool::backup::Report;
+use photos_backup_tool::job::Job;
+use photos_backup_tool::progress::{Progress, Stage};
 use tempfile::TempDir;
 
 struct Setup {
@@ -33,18 +33,11 @@ impl Setup {
     }
 
     fn run_with(&self, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Report {
-        let found = phone::scan(self.phone.path()).unwrap();
-        let drive = scan::scan(self.drive.path()).unwrap();
-        backup::run(
-            self.phone.path(),
-            self.drive.path(),
-            &found.media,
-            &drive,
-            DriveRules::default(),
-            cancel,
-            progress,
-        )
-        .unwrap()
+        self.job().run(cancel, progress).unwrap()
+    }
+
+    fn job(&self) -> Job {
+        Job::prepare(self.phone.path(), self.drive.path()).unwrap()
     }
 
     fn on_drive(&self, path: &str) -> String {
@@ -53,16 +46,25 @@ impl Setup {
 
     /// Photos on the drive, leaving out the app's own files.
     fn drive_files(&self) -> Vec<String> {
-        let mut files: Vec<_> = scan::scan(self.drive.path())
-            .unwrap()
-            .files
-            .into_iter()
-            .map(|f| f.path)
-            .filter(|p| p != ".photos-backup-tool/checked.jsonl")
-            .collect();
+        let mut files = list(self.drive.path(), self.drive.path());
+        files.retain(|path| path != ".photos-backup-tool/checked.jsonl");
         files.sort();
         files
     }
+}
+
+fn list(root: &Path, folder: &Path) -> Vec<String> {
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                list(root, &path)
+            } else {
+                vec![path.strip_prefix(root).unwrap().to_str().unwrap().into()]
+            }
+        })
+        .collect()
 }
 
 fn write(root: &Path, path: &str, contents: &str) {
@@ -190,7 +192,7 @@ fn cancelling_part_way_leaves_no_partial_file_and_can_resume() {
             cancel.store(true, Ordering::Relaxed);
         }
     });
-    assert_eq!(report.stopped.as_deref(), Some("Cancelled"));
+    assert_eq!(report.stopped.as_deref(), Some("The backup was cancelled"));
     assert_eq!(report.copied.len(), 1);
     assert_eq!(setup.drive_files(), ["a.jpg"]);
 
@@ -215,26 +217,68 @@ fn stops_when_the_phone_disappears() {
 }
 
 #[test]
-fn refuses_a_missing_backup_folder_or_a_second_backup() {
-    let setup = Setup::new(&[("a.jpg", "aaa")], &[]);
-    let start = |drive: &Path| {
-        backup::run(
-            setup.phone.path(),
-            drive,
-            &[],
-            &Default::default(),
-            DriveRules::default(),
-            &AtomicBool::new(false),
-            &mut |_| {},
-        )
-    };
-    assert!(start(&setup.drive.path().join("not connected")).is_err());
+fn refuses_unusable_folders() {
+    let setup = Setup::new(&[("Camera/a.jpg", "aaa")], &[]);
+    let phone = setup.phone.path();
+    for (from, to) in [
+        (phone, setup.drive.path().join("not connected").as_path()),
+        (phone, phone),
+        (phone, &phone.join("Camera")),
+        (&phone.join("Camera"), phone),
+        (&phone.join("Camera/a.jpg"), setup.drive.path()),
+    ] {
+        assert!(Job::prepare(from, to).is_err(), "{from:?} {to:?}");
+    }
+}
 
+#[test]
+fn a_drive_removed_after_the_preview_is_an_error() {
+    let setup = Setup::new(&[("a.jpg", "aaa")], &[]);
+    let job = setup.job();
+    fs::remove_dir(setup.drive.path()).unwrap();
+    assert!(job.run(&AtomicBool::new(false), &mut |_| {}).is_err());
+    assert!(!setup.drive.path().exists());
+}
+
+#[test]
+fn refuses_a_second_backup_to_the_same_folder() {
+    let setup = Setup::new(&[("a.jpg", "aaa")], &[]);
+    let second_job = setup.job();
     let mut second = None;
     setup.run_with(&AtomicBool::new(false), &mut |_| {
-        second.get_or_insert_with(|| start(setup.drive.path()).is_err());
+        second.get_or_insert_with(|| {
+            second_job
+                .run(&AtomicBool::new(false), &mut |_| {})
+                .is_err()
+        });
     });
     assert_eq!(second, Some(true));
+}
+
+#[test]
+fn preview_describes_the_backup_without_changing_anything() {
+    let setup = Setup::new(
+        &[("a.jpg", "aaa"), ("b.jpg", "bb"), ("notes.txt", "x")],
+        &[("a.jpg", "aaa")],
+    );
+    let preview = setup.job().preview();
+    assert_eq!((preview.files_to_copy, preview.bytes_to_copy), (1, 2));
+    assert_eq!(preview.files_on_drive, 1);
+    assert_eq!(preview.ignored, ["notes.txt"]);
+    assert!(preview.fits() && preview.problems.is_empty());
+    assert_eq!(setup.drive_files(), ["a.jpg"]);
+}
+
+#[test]
+fn unreadable_phone_folders_count_as_failures() {
+    let setup = Setup::new(&[("a.jpg", "aaa"), ("locked/b.jpg", "bbb")], &[]);
+    let locked = setup.phone.path().join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = setup.run();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(report.copied.len(), 1);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].path, "locked");
 }
 
 #[test]

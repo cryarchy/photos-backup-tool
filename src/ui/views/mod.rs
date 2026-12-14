@@ -1,0 +1,14 @@
+//! One view per screen, composed from components.
+
+mod file_lists;
+mod preview;
+mod running;
+mod scanning;
+mod setup;
+mod summary;
+
+pub use preview::PreviewView;
+pub use running::RunningView;
+pub use scanning::ScanningView;
+pub use setup::SetupView;
+pub use summary::SummaryView;

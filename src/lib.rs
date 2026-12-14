@@ -2,14 +2,24 @@
 //!
 //! The phone is only ever read. On the drive, existing files are never changed,
 //! replaced or removed.
+//!
+//! [`job::Job`] is the way in: prepare one, show its preview, then run it.
 
+mod app_folder;
 pub mod backup;
-pub mod drive;
-pub mod media;
+mod checksum;
+mod copier;
+mod drive;
+mod failure;
+pub mod format;
+pub mod job;
+mod media;
 pub mod phone;
-pub mod plan;
+mod plan;
+pub mod progress;
 mod records;
-pub mod scan;
+mod scan;
+pub mod settings;
 
 /// A file found on the phone or the drive.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -21,9 +31,31 @@ pub struct FileEntry {
     pub modified: i64,
 }
 
+/// A phone file and its place in the backup folder.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Pairing {
+    pub source: FileEntry,
+    /// Path relative to the backup folder.
+    pub destination: String,
+}
+
 /// A file or folder that needs the user's attention.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Problem {
     pub path: String,
     pub reason: String,
+}
+
+impl Problem {
+    pub fn new(path: impl Into<String>, reason: impl ToString) -> Self {
+        Self {
+            path: path.into(),
+            reason: reason.to_string(),
+        }
+    }
+}
+
+/// Total size of the files to be read from the phone.
+pub(crate) fn total_size(pairings: &[Pairing]) -> u64 {
+    pairings.iter().map(|pairing| pairing.source.size).sum()
 }

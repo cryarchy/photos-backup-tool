@@ -1,10 +1,10 @@
 //! Describes the drive that holds the backup folder.
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 
 /// Free space, in bytes, on the drive holding `folder`.
 pub fn free_space(folder: &Path) -> io::Result<u64> {
@@ -22,25 +22,29 @@ pub fn rules(folder: &Path) -> io::Result<DriveRules> {
 
 /// Finds the filesystem type of `path` in the contents of /proc/self/mountinfo.
 fn filesystem(mounts: &[u8], path: &Path) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
-    for line in mounts.split(|&b| b == b'\n') {
-        let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
-        let separator = fields.iter().position(|f| *f == b"-");
-        let (Some(mount), Some(separator)) = (fields.get(4), separator) else {
-            continue;
-        };
-        let Some(kind) = fields.get(separator + 1) else {
-            continue;
-        };
-        let mount = unescape(mount);
+    mounts
+        .split(|&b| b == b'\n')
+        .filter_map(parse_mount)
+        .filter(|mount| path.starts_with(&mount.folder))
         // The longest match is the innermost mount; later lines cover earlier ones.
-        if path.starts_with(OsStr::from_bytes(&mount))
-            && best.as_ref().is_none_or(|(len, _)| mount.len() >= *len)
-        {
-            best = Some((mount.len(), String::from_utf8_lossy(kind).into_owned()));
-        }
-    }
-    best.map(|(_, kind)| kind)
+        .max_by_key(|mount| mount.folder.as_os_str().len())
+        .map(|mount| mount.filesystem)
+}
+
+struct Mount {
+    folder: PathBuf,
+    filesystem: String,
+}
+
+/// The folder is the fifth field, and the filesystem is the first after `-`.
+fn parse_mount(line: &[u8]) -> Option<Mount> {
+    let mut fields = line.split(|&b| b == b' ');
+    let folder = unescape(fields.nth(4)?);
+    let filesystem = fields.skip_while(|field| *field != b"-").nth(1)?;
+    Some(Mount {
+        folder: OsString::from_vec(folder).into(),
+        filesystem: String::from_utf8_lossy(filesystem).into_owned(),
+    })
 }
 
 /// Mount paths write spaces and similar characters as `\040`.
@@ -91,7 +95,20 @@ impl DriveRules {
         }
     }
 
-    pub(crate) fn allows_name(&self, path: &str) -> bool {
+    /// Two paths with the same key are the same file on this drive.
+    pub fn key(&self, path: &str) -> String {
+        if self.ignores_case {
+            path.to_lowercase()
+        } else {
+            path.into()
+        }
+    }
+
+    pub fn allows_size(&self, size: u64) -> bool {
+        self.max_file_size.is_none_or(|max| size <= max)
+    }
+
+    pub fn allows_name(&self, path: &str) -> bool {
         !self.restricts_names
             || path.split('/').all(|part| {
                 !part.ends_with(['.', ' '])

@@ -2,7 +2,7 @@
 
 A simple desktop app that copies the photos and videos on your Android phone to an external drive, so you don't have to pay for cloud storage.
 
-> **Status:** In development, and not usable yet. Comparing, copying and checking work from the terminal; the app window comes next.
+> **Status:** In development. The app works on Linux; installers come next.
 
 ## How it works
 

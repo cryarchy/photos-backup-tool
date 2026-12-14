@@ -1,21 +1,39 @@
 # Technical design
 
-Status: steps 1 and 2 of the [build order](#build-order) are done.
+Status: steps 1 to 3 of the [build order](#build-order) are done.
 
-| File | Purpose |
+## Structure
+
+Each module hides one decision, so that it can change without affecting the rest. Larger pieces are composed from smaller ones.
+
+**Backup logic** (`src/`, a library that knows nothing about the window)
+
+| Module | What it hides |
 | --- | --- |
-| `src/media.rs` | Which files count as photos and videos |
-| `src/scan.rs` | Listing a folder, on the phone or the drive |
-| `src/phone.rs` | Finding the photos and videos in a phone folder |
-| `src/drive.rs` | The drive's free space, format and limits |
-| `src/plan.rs` | Deciding what to copy, following the matching rules |
-| `src/backup.rs` | Checking existing copies, then copying what is missing |
-| `src/records.rs` | Remembering which copies have been checked |
-| `examples/backup.rs` | Running a backup from the terminal |
+| `job` | The way in: prepare a backup, preview it, run it |
+| `backup` | The order of the steps, and what stops a backup |
+| `plan` | The matching rules |
+| `copier` | How one file is copied safely |
+| `checksum` | How files are read and compared |
+| `records` | How checked copies are remembered |
+| `progress` | How progress is counted |
+| `scan` | How a folder is listed |
+| `phone`, `media` | Where the phone is found, and which files count as photos and videos |
+| `drive` | The drive's free space, format and limits |
+| `app_folder`, `settings` | Where the app keeps its own files |
+| `failure`, `format` | Which errors stop a backup, and how sizes and counts are written |
 
-Run the tests with `cargo test`. To preview a backup from the terminal (add `--copy` to carry it out):
+**Window** (`src/ui/`)
 
-    cargo run --release --example backup -- PHONE_FOLDER BACKUP_FOLDER
+| Part | Role |
+| --- | --- |
+| `components/` | Small building blocks, such as `Button`, `Card` and `ProgressBar`, that know nothing about backups |
+| `views/` | One per screen, composed from components. Given what to show, and report what the user did |
+| `worker` | Runs slow work in the background, and decides which screen is next |
+| `app` | Connects the views to the worker and the settings |
+| `theme.css` | The only place where colours, spacing and text sizes are defined, for light and dark |
+
+Run the app with `cargo run --release`, and the tests with `cargo test`.
 
 ## Stack
 
@@ -24,7 +42,7 @@ Run the tests with `cargo test`. To preview a backup from the terminal (add `--c
 | App and UI | Rust + Dioxus 0.7 (desktop) |
 | Reading from the phone | USB file transfer (MTP), through the folder the desktop provides |
 | Copying and checking | Rust |
-| Folder pickers | `rfd` (native dialog), for both the phone and the drive |
+| Folder pickers | GTK's folder window, for both the phone and the drive. It returns ordinary paths for phone folders |
 
 ### Why file transfer instead of adb
 
@@ -79,7 +97,7 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 
 ## Details to handle
 
-- **Drive not mounted:** never create the backup folder itself, so that a missing drive is an error and the backup cannot fill the computer's own disk. The UI should also remember the drive's UUID along with the folder.
+- **Drive not mounted:** never create the backup folder itself, so that a missing drive is an error and the backup cannot fill the computer's own disk.
 - **Photo types:** JPEG, PNG, HEIC/HEIF, WebP, GIF, AVIF, BMP, TIFF and raw (DNG), ignoring case.
 - **Video types:** MP4, M4V, MOV, 3GP, 3G2, MKV, WebM, AVI, MPEG and MTS/M2TS, ignoring case.
 - **Other types:** list them in the summary, so the user does not delete them thinking they were backed up.
@@ -93,5 +111,5 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 
 1. ~~Scan and plan logic, with tests that need no phone~~ (done)
 2. ~~Copying and checking, tested on a real phone and drive~~ (done)
-3. Dioxus UI: folder pickers, preview, progress, summary
+3. ~~Dioxus UI: folder pickers, preview, progress, summary~~ (done)
 4. Packaging as a desktop app

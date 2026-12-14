@@ -5,13 +5,15 @@
 //! line only means that a file is checked again.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{self, Read, Seek, Write};
+use std::fs::{File, TryLockError};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::FileEntry;
+use crate::scan::seconds;
+use crate::{FileEntry, Pairing};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -30,6 +32,19 @@ pub struct Records {
     by_destination: HashMap<String, Record>,
 }
 
+impl Record {
+    pub fn new(pairing: &Pairing, destination_modified: SystemTime, sha256: String) -> Self {
+        Self {
+            source: pairing.source.path.clone(),
+            destination: pairing.destination.clone(),
+            size: pairing.source.size,
+            source_modified: pairing.source.modified,
+            destination_modified: seconds(destination_modified),
+            sha256,
+        }
+    }
+}
+
 impl Records {
     /// Opens the records, and holds them so that two backups cannot run at once.
     pub fn open(path: &Path) -> io::Result<Self> {
@@ -38,27 +53,13 @@ impl Records {
             .append(true)
             .create(true)
             .open(path)?;
-        file.try_lock().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => {
-                io::Error::other("Another backup to this folder is already running")
-            }
-            std::fs::TryLockError::Error(error) => error,
-        })?;
+        lock(&file)?;
         let mut data = Vec::new();
-        file.rewind()?;
         file.read_to_end(&mut data)?;
-        if data.last().is_some_and(|&b| b != b'\n') {
-            // The last backup was cut off part-way through a line.
-            file.write_all(b"\n")?;
-        }
-        let by_destination = data
-            .split(|&b| b == b'\n')
-            .filter_map(|line| serde_json::from_slice::<Record>(line).ok())
-            .map(|record| (record.destination.clone(), record))
-            .collect();
+        end_last_line(&mut file, &data)?;
         Ok(Self {
             file,
-            by_destination,
+            by_destination: parse(&data),
         })
     }
 
@@ -83,4 +84,29 @@ impl Records {
             .insert(record.destination.clone(), record);
         Ok(())
     }
+}
+
+fn lock(file: &File) -> io::Result<()> {
+    file.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => {
+            io::Error::other("Another backup to this folder is already running")
+        }
+        TryLockError::Error(error) => error,
+    })
+}
+
+/// A backup that was cut off can leave half a line, which must not run into the
+/// next record.
+fn end_last_line(file: &mut File, data: &[u8]) -> io::Result<()> {
+    match data.last() {
+        None | Some(b'\n') => Ok(()),
+        Some(_) => file.write_all(b"\n"),
+    }
+}
+
+fn parse(data: &[u8]) -> HashMap<String, Record> {
+    data.split(|&b| b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Record>(line).ok())
+        .map(|record| (record.destination.clone(), record))
+        .collect()
 }

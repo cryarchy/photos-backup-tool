@@ -5,10 +5,17 @@ edition = "2024"
 description = "Back up photos and videos from an Android phone to an external drive"
 
 [dependencies]
+dioxus = { version = "0.7.10", default-features = false, features = ["desktop", "macro", "html", "signals", "hooks", "launch"] }
+dirs = "7.0.0"
+futures-util = "0.3.34"
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tokio = { version = "1.54.2", features = ["sync", "time", "rt"] }
+
+# The version Dioxus uses, for the folder window.
+gtk = "0.18"
 
 [dev-dependencies]
 tempfile = "3"
