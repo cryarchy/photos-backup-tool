@@ -21,6 +21,7 @@ Each module hides one decision, so that it can change without affecting the rest
 | `phone`, `media` | Where the phone is found, and which files count as photos and videos |
 | `drive` | The drive's free space, format and limits |
 | `app_folder`, `settings` | Where the app keeps its own files |
+| `platform` | Everything that differs between Linux and Windows |
 | `failure`, `format` | Which errors stop a backup, and how sizes and counts are written |
 
 **Window** (`src/ui/`)
@@ -42,7 +43,7 @@ Run the app with `cargo run --release`, and the tests with `cargo test`.
 | App and UI | Rust + Dioxus 0.7 (desktop) |
 | Reading from the phone | USB file transfer (MTP), through the folder the desktop provides |
 | Copying and checking | Rust |
-| Folder pickers | GTK's folder window, for both the phone and the drive. It returns ordinary paths for phone folders |
+| Folder pickers | GTK's folder window on Linux, as it returns ordinary paths for phone folders. `rfd` on Windows |
 
 ### Why file transfer instead of adb
 
@@ -62,6 +63,30 @@ On GNOME-based desktops, including Cinnamon, the phone appears as a folder under
 ### Why not rsync
 
 The app needs checks that rsync does not make on its own: reading each copy back from the drive, and giving it its final name only once it matches. rsync's main strength, sending only the changed parts of a file, adds little when photos and videos are mostly new files copied once.
+
+## Windows
+
+The app builds and its tests run on Windows, but it cannot open a phone there yet. Linux desktops make a phone's files available as an ordinary folder. Windows only offers them to programs through a separate interface, Windows Portable Devices (WPD), and its folder window will not return a phone folder.
+
+To support phones, `scan` and `checksum` would need to read through WPD when the source is a phone, and the app would need its own phone folder picker. This needs testing with a real phone on a Windows computer.
+
+Copies on Windows may also be checked against memory instead of the drive, as Windows has no simple way to clear one file from its cache.
+
+## Building and releasing
+
+| Workflow | When | What it does |
+| --- | --- | --- |
+| `check.yml` | Every push to `main` and every pull request | Formatting, lint and tests on Linux and Windows, then builds the packages |
+| `package.yml` | Used by the other two | Builds the AppImage, MSI and standalone exe, and makes sure that the app starts |
+| `release.yml` | When a version tag is pushed | Builds the packages and publishes them with checksums |
+
+To release a version:
+
+1. Change `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, then commit and push.
+2. Wait for the checks to pass.
+3. Push a matching tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
+To build an AppImage locally: `dx bundle --release --desktop --package-types appimage`.
 
 ## Backup process
 
@@ -112,4 +137,5 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 1. ~~Scan and plan logic, with tests that need no phone~~ (done)
 2. ~~Copying and checking, tested on a real phone and drive~~ (done)
 3. ~~Dioxus UI: folder pickers, preview, progress, summary~~ (done)
-4. Packaging as a desktop app
+4. ~~Packaging for Linux and Windows~~ (done)
+5. Reading phones on Windows

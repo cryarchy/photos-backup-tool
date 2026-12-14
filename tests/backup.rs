@@ -62,7 +62,8 @@ fn list(root: &Path, folder: &Path) -> Vec<String> {
             if path.is_dir() {
                 list(root, &path)
             } else {
-                vec![path.strip_prefix(root).unwrap().to_str().unwrap().into()]
+                let path = path.strip_prefix(root).unwrap().to_str().unwrap();
+                vec![path.replace(std::path::MAIN_SEPARATOR, "/")]
             }
         })
         .collect()

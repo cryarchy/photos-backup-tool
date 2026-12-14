@@ -2,7 +2,19 @@
 
 A simple desktop app that copies the photos and videos on your Android phone to an external drive, so you don't have to pay for cloud storage.
 
-> **Status:** In development. The app works on Linux; installers come next.
+> **Status:** The app works on Linux. On Windows it opens, but **cannot read a phone connected by USB yet**.
+
+## Download
+
+Get the latest version from the [Releases page](https://github.com/cryarchy/photos-backup-tool/releases).
+
+| System | File | How to use it |
+| --- | --- | --- |
+| Linux | `.AppImage` | Allow it to run as a program (in its file properties), then open it |
+| Windows | `.msi` | Installs the app |
+| Windows | `.exe` | Runs without installing |
+
+Windows may warn that the app is from an unknown publisher, because the files are not signed.
 
 ## How it works
 
@@ -59,7 +71,7 @@ Take care with these:
 
 ## What you need
 
-- A Linux computer
+- A computer with Linux (see the note above about Windows)
 - An Android phone and a USB cable
 - An external drive with enough free space
 - **File transfer** chosen on the phone each time you connect it. No app or special settings are needed on the phone.
