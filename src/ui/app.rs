@@ -1,12 +1,14 @@
 use dioxus::prelude::*;
 use photos_backup_tool::settings::Settings;
 
+use super::closing::use_hide_on_close;
 use super::views::{PreviewView, RunningView, ScanningView, SetupView, SummaryView};
 use super::worker::{Command, Screen, use_worker};
 
 /// Shows the current screen, and passes what the user does on it to the worker.
 #[component]
 pub fn App() -> Element {
+    use_hide_on_close();
     let mut settings = use_signal(Settings::load);
     let mut screen = use_signal(Screen::start);
     let worker = use_worker(screen);

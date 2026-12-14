@@ -4,9 +4,11 @@
 //! - `views`: one per screen, composed from components. They are given what to
 //!   show and report what the user did.
 //! - `worker`: runs the slow work in the background and decides which screen is next.
+//! - `closing`: makes the window disappear at once when it is closed.
 //! - `app`: connects the views to the worker and the settings.
 
 mod app;
+mod closing;
 mod components;
 mod folder_dialog;
 mod theme;
