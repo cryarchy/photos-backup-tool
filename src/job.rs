@@ -1,16 +1,24 @@
 //! One backup, from choosing the folders to the final report.
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use crate::backup::{self, Report};
 use crate::drive::{self, DriveRules};
+use crate::failure::Stopped;
+use crate::patience::{SignOfLife, supervise};
 use crate::phone::{self, PhoneScan};
 use crate::plan::{Different, plan};
 use crate::progress::OnProgress;
 use crate::scan::{self, Scan};
 use crate::{Problem, total_size};
+
+/// Phones can take minutes to answer for a folder with thousands of files. The
+/// user can cancel sooner.
+const LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// The two folders and what was found in them.
 #[derive(Debug)]
@@ -43,17 +51,25 @@ impl Preview {
 }
 
 impl Job {
-    /// Looks through both folders without changing them. The error is worded
-    /// for the user.
-    pub fn prepare(phone_folder: &Path, backup_folder: &Path) -> Result<Self, String> {
-        let phone_root = open_folder(phone_folder, "phone")?;
-        let drive_root = open_folder(backup_folder, "backup")?;
+    /// Looks through both folders without changing them, calling `on_found` with
+    /// the number of files found so far. Set `cancel` from another thread to
+    /// stop. The error is worded for the user.
+    pub fn prepare(
+        phone_folder: &Path,
+        backup_folder: &Path,
+        cancel: &AtomicBool,
+        mut on_found: impl FnMut(usize),
+    ) -> Result<Self, String> {
+        let phone_root = open_folder(phone_folder, "phone", cancel)?;
+        let drive_root = open_folder(backup_folder, "drive", cancel)?;
         require_separate(&phone_root, &drive_root)?;
+        let drive = look_through(&drive_root, "drive", cancel, |_| {}, scan::scan)?;
+        let phone = look_through(&phone_root, "phone", cancel, &mut on_found, phone::scan)?;
         Ok(Self {
-            phone: phone::scan(&phone_root).map_err(|e| unreadable("phone", &e))?,
-            drive: scan::scan(&drive_root).map_err(|e| unreadable("backup", &e))?,
-            rules: drive::rules(&drive_root).map_err(|e| unreadable("backup", &e))?,
-            free_space: drive::free_space(&drive_root).map_err(|e| unreadable("backup", &e))?,
+            phone,
+            drive,
+            rules: drive::rules(&drive_root).map_err(|e| unreadable("drive", &e))?,
+            free_space: drive::free_space(&drive_root).map_err(|e| unreadable("drive", &e))?,
             phone_root,
             drive_root,
         })
@@ -87,14 +103,48 @@ impl Job {
     }
 }
 
-fn open_folder(folder: &Path, name: &str) -> Result<PathBuf, String> {
-    match folder.canonicalize() {
-        Ok(folder) if folder.is_dir() => Ok(folder),
-        Ok(_) => Err(format!("The {name} folder is not a folder")),
-        Err(_) => Err(format!(
-            "The {name} folder could not be found. Check that everything is connected"
-        )),
-    }
+fn open_folder(folder: &Path, device: &str, cancel: &AtomicBool) -> Result<PathBuf, String> {
+    let folder = folder.to_owned();
+    ask(
+        device,
+        cancel,
+        |()| {},
+        move |_| {
+            let folder = folder.canonicalize()?;
+            fs::read_dir(&folder)?;
+            Ok(folder)
+        },
+    )?
+    .map_err(|_| {
+        format!("The {device} folder could not be opened. Check that everything is connected")
+    })
+}
+
+/// Lists a folder with `scan`, which calls back for everything that it finds.
+fn look_through<T: Send + 'static>(
+    folder: &Path,
+    device: &str,
+    cancel: &AtomicBool,
+    on_found: impl FnMut(usize),
+    scan: fn(&Path, &mut dyn FnMut(usize)) -> io::Result<T>,
+) -> Result<T, String> {
+    let root = folder.to_owned();
+    ask(device, cancel, on_found, move |life| {
+        scan(&root, &mut |found| {
+            life.show(found);
+        })
+    })?
+    .map_err(|error| unreadable(device, &error))
+}
+
+/// Does `work` that depends on a device, without waiting forever.
+fn ask<S: Send + 'static, T: Send + 'static>(
+    device: &str,
+    cancel: &AtomicBool,
+    on_sign: impl FnMut(S),
+    work: impl FnOnce(&SignOfLife<S, io::Result<T>>) -> io::Result<T> + Send + 'static,
+) -> Result<io::Result<T>, String> {
+    supervise(LIMIT, cancel, on_sign, work).map_err(|reason| Stopped::waiting_for(device, reason).0)
 }
 
 /// A backup folder inside the phone folder, or the reverse, would copy itself.
@@ -105,6 +155,6 @@ fn require_separate(phone: &Path, backup: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn unreadable(name: &str, error: &io::Error) -> String {
-    format!("The {name} folder could not be read: {error}")
+fn unreadable(device: &str, error: &io::Error) -> String {
+    format!("The {device} folder could not be read: {error}")
 }

@@ -2,7 +2,7 @@
 //! complete and correct.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
@@ -14,7 +14,7 @@ use crate::{FileEntry, platform};
 /// Copies `source`, described by `entry`, to `destination` by way of `partial`,
 /// which must be on the same drive. Returns the checksum.
 pub fn copy(
-    source: &Path,
+    source: impl Read,
     entry: &FileEntry,
     partial: &Path,
     destination: &Path,
@@ -34,13 +34,12 @@ pub fn copy(
 
 /// Copies the contents and date, and makes sure they have reached the drive.
 fn write(
-    source: &Path,
+    source: impl Read,
     entry: &FileEntry,
     partial: &Path,
     cancel: &AtomicBool,
     on_read: OnRead,
 ) -> Result<String, Failure> {
-    let source = File::open(source)?;
     let mut output = File::create(partial)?;
     let checksum = checksum::of_stream(source, entry.size, cancel, |chunk| {
         output.write_all(chunk)?;

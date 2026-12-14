@@ -2,6 +2,8 @@
 
 use std::io;
 
+use crate::patience::GaveUp;
+
 #[derive(Debug)]
 pub enum Failure {
     /// Only this file is affected.
@@ -18,6 +20,20 @@ impl Stopped {
     pub fn cancelled() -> Self {
         Self("The backup was cancelled".into())
     }
+
+    pub fn no_answer(device: &str) -> Self {
+        Self(format!(
+            "The {device} stopped responding. Unplug it and connect it again"
+        ))
+    }
+
+    /// Why waiting for `device` ended.
+    pub fn waiting_for(device: &str, reason: GaveUp) -> Self {
+        match reason {
+            GaveUp::Cancelled => Self::cancelled(),
+            GaveUp::NoAnswer => Self::no_answer(device),
+        }
+    }
 }
 
 impl From<Stopped> for Failure {
@@ -28,10 +44,10 @@ impl From<Stopped> for Failure {
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
-        if error.kind() == io::ErrorKind::StorageFull {
-            Failure::Stop(Stopped("The drive is full".into()))
-        } else {
-            Failure::File(error.to_string())
+        match error.kind() {
+            io::ErrorKind::StorageFull => Stopped("The drive is full".into()).into(),
+            io::ErrorKind::TimedOut => Stopped::no_answer("phone").into(),
+            _ => Failure::File(error.to_string()),
         }
     }
 }

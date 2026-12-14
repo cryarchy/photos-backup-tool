@@ -28,9 +28,12 @@ pub fn App() -> Element {
                 },
             }
         },
-        Screen::Scanning => rsx! {
-            ScanningView {}
-        },
+        Screen::Scanning { found, cancel } => {
+            let cancel = cancel.clone();
+            rsx! {
+                ScanningView { found: *found, on_cancel: move |_| cancel.set() }
+            }
+        }
         Screen::Preview { job, preview } => {
             let job = job.clone();
             rsx! {

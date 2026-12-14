@@ -23,8 +23,9 @@ type Pending = (ReadDir, String);
 /// Lists everything in a folder. Links are not followed.
 ///
 /// Fails only if the folder itself cannot be read. Unreadable subfolders, such
-/// as `lost+found`, are reported in `problems`.
-pub fn scan(root: &Path) -> io::Result<Scan> {
+/// as `lost+found`, are reported in `problems`. `on_entry` is called with the
+/// number of files found so far.
+pub fn scan(root: &Path, on_entry: &mut dyn FnMut(usize)) -> io::Result<Scan> {
     let mut result = Scan::default();
     let mut pending: Vec<Pending> = vec![(fs::read_dir(root)?, String::new())];
     while let Some((folder, prefix)) = pending.pop() {
@@ -33,6 +34,7 @@ pub fn scan(root: &Path) -> io::Result<Scan> {
                 Ok(entry) => pending.extend(result.add(&entry, &prefix)),
                 Err(error) => result.add_unreadable(&prefix, &error),
             }
+            on_entry(result.files.len());
         }
     }
     Ok(result)
@@ -112,14 +114,14 @@ mod tests {
         fs::create_dir_all(dir.path().join("Camera/folder.jpg")).unwrap();
         fs::write(dir.path().join("Camera/a.jpg"), "12345").unwrap();
 
-        let mut found = scan(dir.path()).unwrap();
+        let mut found = scan(dir.path(), &mut |_| {}).unwrap();
         found.other.sort();
         assert_eq!(found.files.len(), 1);
         assert_eq!(found.file("Camera/a.jpg").unwrap().size, 5);
         assert!(found.file("Camera/a.jpg").unwrap().modified > 1_700_000_000);
         assert_eq!(found.other, ["Camera", "Camera/folder.jpg"]);
 
-        assert!(scan(&dir.path().join("missing")).is_err());
+        assert!(scan(&dir.path().join("missing"), &mut |_| {}).is_err());
     }
 
     #[cfg(unix)]
@@ -128,7 +130,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("a.jpg"), "12345").unwrap();
         std::os::unix::fs::symlink("a.jpg", dir.path().join("link.jpg")).unwrap();
-        let found = scan(dir.path()).unwrap();
+        let found = scan(dir.path(), &mut |_| {}).unwrap();
         assert_eq!(found.files.len(), 1);
         assert_eq!(found.other, ["link.jpg"]);
     }

@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use dioxus::prelude::*;
 use photos_backup_tool::phone;
@@ -13,6 +14,8 @@ const PHONE_HINT: &str = if cfg!(windows) {
 } else {
     "Connect the phone by USB and choose “File transfer” on it. Photos are usually in DCIM."
 };
+
+const START_FOLDER_LIMIT: Duration = Duration::from_secs(3);
 
 /// Where the folders are chosen.
 #[component]
@@ -50,7 +53,9 @@ fn PhoneField(settings: Settings, on_change: EventHandler<Settings>) -> Element 
     let choose = move |_| {
         let settings = settings.clone();
         async move {
-            let start = existing(&settings.phone_folder).or_else(phone::connected_storage);
+            let last = settings.phone_folder.clone();
+            let start =
+                start_folder(move || existing(last).or_else(phone::connected_storage)).await;
             if let Some(folder) = folder_dialog::choose("Choose a phone folder", start).await {
                 on_change.call(Settings {
                     phone_folder: Some(folder),
@@ -78,7 +83,8 @@ fn BackupField(settings: Settings, on_change: EventHandler<Settings>) -> Element
     let choose = move |_| {
         let settings = settings.clone();
         async move {
-            let start = existing(&settings.backup_folder);
+            let last = settings.backup_folder.clone();
+            let start = start_folder(move || existing(last)).await;
             if let Some(folder) = folder_dialog::choose("Choose a backup folder", start).await {
                 on_change.call(Settings {
                     backup_folder: Some(folder),
@@ -97,6 +103,16 @@ fn BackupField(settings: Settings, on_change: EventHandler<Settings>) -> Element
     }
 }
 
-fn existing(folder: &Option<PathBuf>) -> Option<PathBuf> {
-    folder.as_deref().filter(|f| f.is_dir()).map(Path::to_owned)
+fn existing(folder: Option<PathBuf>) -> Option<PathBuf> {
+    folder.filter(|folder| folder.is_dir())
+}
+
+/// Finds the folder to show first. A phone that has stopped responding must not
+/// freeze the window, so this soon goes on without one.
+async fn start_folder(find: impl FnOnce() -> Option<PathBuf> + Send + 'static) -> Option<PathBuf> {
+    let search = tokio::task::spawn_blocking(find);
+    tokio::time::timeout(START_FOLDER_LIMIT, search)
+        .await
+        .ok()?
+        .ok()?
 }

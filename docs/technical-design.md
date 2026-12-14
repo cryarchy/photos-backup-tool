@@ -16,6 +16,8 @@ Each module hides one decision, so that it can change without affecting the rest
 | `copier` | How one file is copied safely |
 | `checksum` | How files are read and compared |
 | `records` | How checked copies are remembered |
+| `patience` | How to wait for a device that may never answer |
+| `phone_file` | How a file is read from the phone without waiting forever |
 | `progress` | How progress is counted |
 | `scan` | How a folder is listed |
 | `phone`, `media` | Where the phone is found, and which files count as photos and videos |
@@ -130,6 +132,7 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 - **Skip** thumbnails and Android's `.trashed-*` and `.pending-*` files.
 - **File names:** FAT and exFAT drives ignore case and reject some characters, so number names that clash and report names the drive would reject.
 - **Phone states:** give a clear message when the phone is not connected, or is connected without file transfer turned on. A locked phone may show no files.
+- **Phone stops answering:** file transfer can get stuck, and a request to a stuck phone can never be interrupted, not even by ending the program. All phone access therefore happens on helper threads that can be abandoned. The app gives up after 60 seconds without data while copying, or 5 minutes while listing (large folders are slow), and the user can cancel at any time. This was seen on a real phone while listing its whole storage.
 - **Interrupted connection:** still to be tested by unplugging a real phone and drive during a copy.
 
 ## Build order

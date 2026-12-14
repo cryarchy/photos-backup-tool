@@ -5,15 +5,21 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::app_folder::AppFolder;
 use crate::checksum::{self, OnRead};
 use crate::failure::{Failure, Stopped};
 use crate::job::Job;
+use crate::patience::supervise;
+use crate::phone_file::PhoneFile;
 use crate::plan::{Different, Plan, plan};
 use crate::progress::{OnProgress, Stage, Tracker};
 use crate::records::{Record, Records};
 use crate::{Pairing, Problem, copier, drive, format, platform, total_size};
+
+/// How long a device may take to show that it is still there.
+const CONNECTION_LIMIT: Duration = Duration::from_secs(30);
 
 /// What happened. Only files in `copied` and `already_there` are backed up.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -156,7 +162,10 @@ impl<'a> Backup<'a> {
     /// Whether the phone file and its existing copy have the same contents.
     fn compare(&mut self, pairing: &Pairing, on_read: OnRead) -> Result<bool, Failure> {
         let size = pairing.source.size;
-        let original = checksum::of_file(&self.source(pairing), size, self.cancel, on_read)?;
+        let original = checksum::of_stream(self.source(pairing), size, self.cancel, |chunk| {
+            on_read(chunk.len() as u64);
+            Ok(())
+        })?;
         let existing =
             checksum::of_file(&self.destination(pairing), size, self.cancel, &mut |_| {})?;
         let same = original == existing;
@@ -168,7 +177,7 @@ impl<'a> Backup<'a> {
 
     fn copy(&mut self, pairing: &Pairing, on_read: OnRead) -> Result<(), Failure> {
         let checksum = copier::copy(
-            &self.source(pairing),
+            self.source(pairing),
             &pairing.source,
             &self.folder.partial(),
             &self.destination(pairing),
@@ -201,13 +210,19 @@ impl<'a> Backup<'a> {
     }
 
     fn require_connected(&self) -> Result<(), Stopped> {
-        for (folder, name) in [
+        for (folder, device) in [
             (&self.job.phone_root, "phone"),
             (&self.job.drive_root, "drive"),
         ] {
-            if fs::read_dir(folder).is_err() {
-                return Err(Stopped(format!("The {name} was disconnected")));
-            }
+            let folder = folder.clone();
+            supervise(
+                CONNECTION_LIMIT,
+                self.cancel,
+                |()| {},
+                move |_| fs::read_dir(folder).map(drop),
+            )
+            .map_err(|reason| Stopped::waiting_for(device, reason))?
+            .map_err(|_| Stopped(format!("The {device} was disconnected")))?;
         }
         Ok(())
     }
@@ -231,8 +246,8 @@ impl<'a> Backup<'a> {
             .map_err(|error| Stopped(format!("The drive did not finish saving: {error}")))
     }
 
-    fn source(&self, pairing: &Pairing) -> PathBuf {
-        self.job.phone_root.join(&pairing.source.path)
+    fn source(&self, pairing: &Pairing) -> PhoneFile<'a> {
+        PhoneFile::open(self.job.phone_root.join(&pairing.source.path), self.cancel)
     }
 
     fn destination(&self, pairing: &Pairing) -> PathBuf {

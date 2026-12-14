@@ -11,7 +11,7 @@ use photos_backup_tool::backup::Report;
 use photos_backup_tool::job::{Job, Preview};
 use photos_backup_tool::progress::Progress;
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinError, spawn_blocking};
 
 /// Faster updates would not be visible.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -20,7 +20,11 @@ pub enum Screen {
     Setup {
         error: Option<String>,
     },
-    Scanning,
+    Scanning {
+        /// Files found on the phone so far.
+        found: usize,
+        cancel: CancelFlag,
+    },
     Preview {
         job: Arc<Job>,
         preview: Preview,
@@ -54,6 +58,10 @@ impl CancelFlag {
     pub fn set(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
+
+    fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 pub enum Command {
@@ -74,10 +82,7 @@ pub fn use_worker(screen: Signal<Screen>) -> Coroutine<Command> {
                     Command::Prepare {
                         phone_folder,
                         backup_folder,
-                    } => {
-                        screen.set(Screen::Scanning);
-                        prepare(phone_folder, backup_folder).await
-                    }
+                    } => prepare(phone_folder, backup_folder, screen).await,
                     Command::Run(job) => run(job, screen).await,
                 };
                 discard_waiting(&mut commands);
@@ -93,13 +98,30 @@ fn discard_waiting(commands: &mut UnboundedReceiver<Command>) {
     while commands.try_recv().is_ok() {}
 }
 
-async fn prepare(phone_folder: PathBuf, backup_folder: PathBuf) -> Screen {
-    let work = move || {
-        let job = Job::prepare(&phone_folder, &backup_folder)?;
+async fn prepare(
+    phone_folder: PathBuf,
+    backup_folder: PathBuf,
+    mut screen: Signal<Screen>,
+) -> Screen {
+    let cancel = CancelFlag::default();
+    screen.set(Screen::Scanning {
+        found: 0,
+        cancel: cancel.clone(),
+    });
+    let flag = cancel.clone();
+    let work = move |updates: Updates<usize>| {
+        let on_found = |count| updates.show(count);
+        let job = Job::prepare(&phone_folder, &backup_folder, &flag.0, on_found)?;
         let preview = job.preview();
         Ok::<_, String>((Arc::new(job), preview))
     };
-    match spawn_blocking(work).await {
+    let show = |latest| {
+        if let Screen::Scanning { found, .. } = &mut *screen.write() {
+            *found = latest;
+        }
+    };
+    match in_background(work, show).await {
+        _ if cancel.is_set() => Screen::start(),
         Ok(Ok((job, preview))) => Screen::Preview { job, preview },
         Ok(Err(error)) => Screen::failed(error),
         Err(error) => Screen::failed(error),
@@ -113,28 +135,42 @@ async fn run(job: Arc<Job>, mut screen: Signal<Screen>) -> Screen {
         cancel: cancel.clone(),
     });
     let ignored = job.preview().ignored;
-    let (sender, updates) = watch::channel(None);
-    let work = spawn_blocking(move || {
-        job.run(&cancel.0, &mut |progress| {
-            sender.send_replace(Some(progress));
-        })
-    });
-    show_progress(updates, screen).await;
-    match work.await {
+    let work = move |updates: Updates<Progress>| {
+        job.run(&cancel.0, &mut |progress| updates.show(progress))
+    };
+    let show = |latest| {
+        if let Screen::Running { progress, .. } = &mut *screen.write() {
+            *progress = Some(latest);
+        }
+    };
+    match in_background(work, show).await {
         Ok(Ok(report)) => Screen::Summary { report, ignored },
         Ok(Err(error)) => Screen::failed(format!("The backup could not start: {error}")),
         Err(error) => Screen::failed(error),
     }
 }
 
-/// Keeps the screen up to date until the work ends, skipping updates that come
-/// too quickly.
-async fn show_progress(mut updates: watch::Receiver<Option<Progress>>, mut screen: Signal<Screen>) {
+/// Lets background work say how far it has got.
+struct Updates<P>(watch::Sender<Option<P>>);
+
+impl<P> Updates<P> {
+    fn show(&self, update: P) {
+        self.0.send_replace(Some(update));
+    }
+}
+
+/// Runs `work` away from the window. Passes its updates to `show` until it ends,
+/// skipping any that come too quickly.
+async fn in_background<P: Clone + Send + Sync + 'static, T: Send + 'static>(
+    work: impl FnOnce(Updates<P>) -> T + Send + 'static,
+    mut show: impl FnMut(P),
+) -> Result<T, JoinError> {
+    let (sender, mut updates) = watch::channel(None);
+    let work = spawn_blocking(move || work(Updates(sender)));
     while updates.changed().await.is_ok() {
         let latest = updates.borrow_and_update().clone();
-        if let Screen::Running { progress, .. } = &mut *screen.write() {
-            *progress = latest;
-        }
+        latest.into_iter().for_each(&mut show);
         tokio::time::sleep(UPDATE_INTERVAL).await;
     }
+    work.await
 }

@@ -2,26 +2,18 @@ use dioxus::prelude::*;
 use photos_backup_tool::format;
 use photos_backup_tool::progress::{Progress, Stage};
 
-use crate::ui::components::{Button, Card, Page, ProgressBar};
+use super::cancel_button::CancelButton;
+use crate::ui::components::{Card, Page, ProgressBar};
 
 /// Shows the progress of a backup. `progress` is missing until the first file.
 #[component]
 pub fn RunningView(progress: Option<Progress>, on_cancel: EventHandler) -> Element {
-    let mut cancelling = use_signal(|| false);
-    let cancel = move |_| {
-        cancelling.set(true);
-        on_cancel.call(());
-    };
     rsx! {
         Page {
             title: title(progress.as_ref()),
             subtitle: "Keep the phone and drive connected.",
             actions: rsx! {
-                Button {
-                    label: if cancelling() { "Cancelling…" } else { "Cancel" },
-                    disabled: cancelling(),
-                    on_click: cancel,
-                }
+                CancelButton { on_cancel }
             },
             Card {
                 ProgressBar {

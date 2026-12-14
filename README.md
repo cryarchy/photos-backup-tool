@@ -78,6 +78,8 @@ Take care with these:
 
 ## Good to know
 
+- Photos from apps such as WhatsApp and Telegram are usually not in `DCIM`. Back up each app's folder separately, into its own backup folder. WhatsApp keeps them in `Android/media/com.whatsapp/WhatsApp/Media`.
+- If the phone stops responding, unplug it, connect it again, and run the backup again. It continues where it left off.
 - The app keeps a small hidden folder, `.photos-backup-tool`, in your backup folder to remember which copies it has checked. Deleting it is harmless, but the next backup will take longer.
 - The drive becomes your only copy of anything you delete from your phone and Google. Keep a second copy of whatever you can't afford to lose.
 - If you delete a photo from the drive but it is still on the phone, the next backup copies it again.

@@ -1,5 +1,6 @@
 //! One view per screen, composed from components.
 
+mod cancel_button;
 mod file_lists;
 mod preview;
 mod running;

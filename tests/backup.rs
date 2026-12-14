@@ -38,7 +38,13 @@ impl Setup {
     }
 
     fn job(&self) -> Job {
-        Job::prepare(self.phone.path(), self.drive.path()).unwrap()
+        Job::prepare(
+            self.phone.path(),
+            self.drive.path(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap()
     }
 
     fn on_drive(&self, path: &str) -> String {
@@ -230,7 +236,10 @@ fn refuses_unusable_folders() {
         (&phone.join("Camera"), phone),
         (&phone.join("Camera/a.jpg"), setup.drive.path()),
     ] {
-        assert!(Job::prepare(from, to).is_err(), "{from:?} {to:?}");
+        assert!(
+            Job::prepare(from, to, &AtomicBool::new(false), |_| {}).is_err(),
+            "{from:?} {to:?}"
+        );
     }
 }
 
@@ -295,4 +304,41 @@ fn progress_reaches_the_total() {
     });
     assert!(seen.is_sorted());
     assert_eq!(seen.last(), Some(&(2, 8)));
+}
+
+#[test]
+fn preparing_counts_files_and_can_be_cancelled() {
+    let setup = Setup::new(&[("a.jpg", "aaa"), ("Camera/b.jpg", "bb")], &[]);
+    let prepare = |cancel: bool, on_found: &mut dyn FnMut(usize)| {
+        let cancel = AtomicBool::new(cancel);
+        Job::prepare(setup.phone.path(), setup.drive.path(), &cancel, on_found)
+    };
+    let mut found = 0;
+    assert!(prepare(false, &mut |count| found = count).is_ok());
+    assert_eq!(found, 2);
+    assert!(prepare(true, &mut |_| {}).is_err());
+}
+
+/// A pipe that nobody writes to never answers, like a phone that is stuck.
+#[cfg(unix)]
+#[test]
+fn a_phone_that_stops_responding_can_be_cancelled() {
+    let setup = Setup::new(&[("a.jpg", "aaa"), ("b.jpg", "bbb")], &[]);
+    let job = setup.job();
+    let stuck = setup.phone.path().join("b.jpg");
+    fs::remove_file(&stuck).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&stuck).status();
+    assert!(made.unwrap().success());
+
+    let cancel = AtomicBool::new(false);
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        job.run(&cancel, &mut |_| {}).unwrap()
+    });
+    assert_eq!(report.stopped.as_deref(), Some("The backup was cancelled"));
+    assert_eq!(report.copied.len(), 1);
+    assert_eq!(setup.drive_files(), ["a.jpg"]);
 }

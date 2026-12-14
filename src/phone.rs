@@ -19,8 +19,8 @@ pub(crate) struct PhoneScan {
     pub problems: Vec<Problem>,
 }
 
-pub(crate) fn scan(folder: &Path) -> io::Result<PhoneScan> {
-    let found = scan::scan(folder)?;
+pub(crate) fn scan(folder: &Path, on_entry: &mut dyn FnMut(usize)) -> io::Result<PhoneScan> {
+    let found = scan::scan(folder, on_entry)?;
     let mut result = PhoneScan {
         problems: found.problems,
         ..Default::default()
@@ -90,7 +90,7 @@ mod tests {
         ] {
             fs::write(dir.path().join(name), "123").unwrap();
         }
-        let found = scan(dir.path()).unwrap();
+        let found = scan(dir.path(), &mut |_| {}).unwrap();
         let mut media: Vec<_> = found.media.iter().map(|f| f.path.as_str()).collect();
         media.sort();
         assert_eq!(media, ["clip.mp4", "it's a photo é.jpg"]);
