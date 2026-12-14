@@ -1,47 +1,63 @@
 # Technical design
 
-Status: step 1 of the [build order](#build-order) is done. Nothing has been run against a real phone yet.
+Status: steps 1 and 2 of the [build order](#build-order) are done.
 
 | File | Purpose |
 | --- | --- |
 | `src/media.rs` | Which files count as photos and videos |
-| `src/phone.rs` | The phone listing command, and reading its output |
-| `src/drive.rs` | Scanning the backup folder, and the limits of each drive format |
+| `src/scan.rs` | Listing a folder, on the phone or the drive |
+| `src/phone.rs` | Finding the photos and videos in a phone folder |
+| `src/drive.rs` | The drive's free space, format and limits |
 | `src/plan.rs` | Deciding what to copy, following the matching rules |
+| `src/backup.rs` | Checking existing copies, then copying what is missing |
+| `src/records.rs` | Remembering which copies have been checked |
+| `examples/backup.rs` | Running a backup from the terminal |
 
-Run the tests with `cargo test`.
+Run the tests with `cargo test`. To preview a backup from the terminal (add `--copy` to carry it out):
+
+    cargo run --release --example backup -- PHONE_FOLDER BACKUP_FOLDER
 
 ## Stack
 
 | Part | Choice |
 | --- | --- |
 | App and UI | Rust + Dioxus 0.7 (desktop) |
-| Reading from the phone | `adb` over USB |
-| Drive folder picker | `rfd` (native dialog) |
-| Phone folder picker | Small in-app browser, listing folders through `adb` |
+| Reading from the phone | USB file transfer (MTP), through the folder the desktop provides |
+| Copying and checking | Rust |
+| Folder pickers | `rfd` (native dialog), for both the phone and the drive |
 
-### Why adb instead of rsync
+### Why file transfer instead of adb
 
-rsync needs either a normal folder or an rsync program at the other end. An Android phone offers neither over USB: it appears through MTP, a file-transfer protocol that desktops only imitate as a folder.
+Both were tried with the same 41 files (187 MB) on one phone running Android 11. Contents, sizes and dates were correct with both.
 
-| Option | For | Against |
+| | File transfer (MTP) | adb |
 | --- | --- | --- |
-| **adb** (chosen) | Reliable listing with sizes and dates; `adb pull -a` keeps dates | USB debugging must be enabled |
-| rsync over an MTP mount | No phone setup beyond choosing "File transfer" | Often slow; mounts can drop; dates may be unreliable |
-| rsync over SSH (e.g. Termux) | True rsync, works over Wi-Fi | Most phone setup |
+| Listing 794 files | 3.3 s | 0.3 s |
+| Copying | 9.9 s (rsync) | 5.3 s |
+| Phone setup | Choose "File transfer" when connecting | Turn on USB debugging |
+| Access given to the computer | Shared files only | Files, apps and control of the phone |
 
-rsync's main strength, sending only the changed parts of a file, also adds little here, since photos and videos are mostly new files copied once.
+adb is faster, but any program running as the user could use an approved adb connection to control the phone. File transfer was chosen for that reason.
+
+On GNOME-based desktops, including Cinnamon, the phone appears as a folder under `/run/user/<id>/gvfs/`.
+
+### Why not rsync
+
+The app needs checks that rsync does not make on its own: reading each copy back from the drive, and giving it its final name only once it matches. rsync's main strength, sending only the changed parts of a file, adds little when photos and videos are mostly new files copied once.
 
 ## Backup process
 
-1. **Check** that one authorised phone is connected and the destination is writable.
-2. **Scan** both folders for path, size and modified date.
-3. **Plan** the copies using the rules below, then show the count and total size. Stop if there is not enough free space.
-4. **Copy** each file to a temporary `.part` name and flush it to the drive.
-5. **Verify** by comparing SHA-256 checksums of the phone file and the copy, then rename it without overwriting. Record the result.
-6. **Report** files copied, skipped, unverified and failed. One failure does not stop the rest.
+1. **Scan** both folders for path, size and modified date.
+2. **Plan** the copies using the rules below, and show a preview.
+3. **Check** any same-sized files already on the drive that have not been checked before, by comparing SHA-256 checksums.
+4. **Stop** if there is not enough free space.
+5. **Copy** each file to a temporary file, calculating its checksum on the way, and flush it to the drive.
+6. **Verify** by reading the temporary file back from the drive and comparing checksums, then move it into place without replacing anything.
+7. **Report** files copied, already there and failed. One failure does not stop the rest, but a disconnected phone or drive does.
 
-Progress comes from completed bytes plus the current size of the `.part` file.
+The phone is read only once per file. Errors on the USB link itself are left to USB's own error detection, plus a check that the whole file arrived.
+
+The temporary file and the record of checked copies are kept in `.photos-backup-tool` inside the backup folder. A record is trusted only while the size and date of both files stay the same. The record is also locked during a backup, so that two cannot run at once.
 
 ## Matching rules
 
@@ -51,11 +67,11 @@ Files are matched by path relative to the chosen folders.
 - **Same path and size:** skip.
 - **Same path, different size:** copy as `name (2).jpg`, `name (3).jpg` and so on. If one of those already has the same size, skip.
 
-Skipped files are matched by size only, which is fast but could miss a damaged copy or an edit that leaves the size unchanged. Skipped files with no recorded checksum, or whose size or date has changed since, are therefore verified once before being reported as backed up. If the checksums differ, treat them as different files and keep both.
+Skipped files are matched by size only, which is fast but could miss a damaged copy or an edit that leaves the size unchanged. Skipped files that have no record of being checked, or whose size or date has changed since, are therefore compared in full before being reported as backed up. If the checksums differ, treat them as different files and keep both.
 
 ## Deletion
 
-The app has no delete feature, on the phone or the drive. The user deletes in the Google Photos app, which also removes the cloud copy. Deleting through `adb` would bypass Google Photos and could leave the cloud copy in place.
+The app has no delete feature, on the phone or the drive. The user deletes in the Google Photos app, which also removes the cloud copy. Deleting the files directly would bypass Google Photos and could leave the cloud copy in place.
 
 Because the user may delete the originals after a backup, the summary must never report a file as backed up unless its checksum has been verified.
 
@@ -63,19 +79,19 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 
 ## Details to handle
 
-- **Drive not mounted:** remember the drive's UUID along with the folder. Otherwise a backup could silently fill the computer's own disk.
+- **Drive not mounted:** never create the backup folder itself, so that a missing drive is an error and the backup cannot fill the computer's own disk. The UI should also remember the drive's UUID along with the folder.
 - **Photo types:** JPEG, PNG, HEIC/HEIF, WebP, GIF, AVIF, BMP, TIFF and raw (DNG), ignoring case.
 - **Video types:** MP4, M4V, MOV, 3GP, 3G2, MKV, WebM, AVI, MPEG and MTS/M2TS, ignoring case.
 - **Other types:** list them in the summary, so the user does not delete them thinking they were backed up.
 - **Large videos:** FAT32 drives cannot hold files of 4 GB or more. Detect this in the preview and warn before copying.
 - **Skip** thumbnails and Android's `.trashed-*` and `.pending-*` files.
-- **File names:** quote phone paths safely. FAT and exFAT drives ignore case and reject some characters, so number names that clash and report names the drive would reject.
-- **Leftover `.part` files:** remove only those the app created.
-- **Phone states:** give a clear message for not connected, not authorised, and more than one phone.
+- **File names:** FAT and exFAT drives ignore case and reject some characters, so number names that clash and report names the drive would reject.
+- **Phone states:** give a clear message when the phone is not connected, or is connected without file transfer turned on. A locked phone may show no files.
+- **Interrupted connection:** still to be tested by unplugging a real phone and drive during a copy.
 
 ## Build order
 
 1. ~~Scan and plan logic, with tests that need no phone~~ (done)
-2. Copying through adb, tested on a real phone and drive. Includes detecting the drive's format and free space, and re-planning files whose checksums differ
+2. ~~Copying and checking, tested on a real phone and drive~~ (done)
 3. Dioxus UI: folder pickers, preview, progress, summary
 4. Packaging as a desktop app

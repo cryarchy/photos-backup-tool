@@ -1,11 +1,11 @@
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::process::Command;
 
 use photos_backup_tool::FileEntry;
-use photos_backup_tool::drive::{self, DriveRules, DriveScan};
-use photos_backup_tool::phone::{list_command, parse_listing};
-use photos_backup_tool::plan::{Pairing, Plan, plan};
+use photos_backup_tool::drive::DriveRules;
+use photos_backup_tool::phone;
+use photos_backup_tool::plan::{Different, Pairing, Plan, plan};
+use photos_backup_tool::scan::{Scan, scan};
 
 const GIB: u64 = 1 << 30;
 
@@ -20,7 +20,7 @@ fn files(list: &[(&str, u64)]) -> Vec<FileEntry> {
 }
 
 fn run(phone: &[(&str, u64)], on_drive: &[(&str, u64)], filesystem: &str) -> Plan {
-    let drive = DriveScan {
+    let drive = Scan {
         files: files(on_drive),
         ..Default::default()
     };
@@ -28,6 +28,7 @@ fn run(phone: &[(&str, u64)], on_drive: &[(&str, u64)], filesystem: &str) -> Pla
         &files(phone),
         &drive,
         DriveRules::for_filesystem(filesystem),
+        &Different::new(),
     )
 }
 
@@ -149,15 +150,15 @@ fn scans_a_real_folder() {
     fs::write(dir.path().join("Camera/a.jpg"), "12345").unwrap();
     symlink("a.jpg", dir.path().join("Camera/link.jpg")).unwrap();
 
-    let scan = drive::scan(dir.path()).unwrap();
-    assert_eq!(scan.files.len(), 1);
-    assert_eq!(scan.files[0].path, "Camera/a.jpg");
-    assert_eq!(scan.files[0].size, 5);
-    assert!(scan.files[0].modified > 1_700_000_000);
+    let found = scan(dir.path()).unwrap();
+    assert_eq!(found.files.len(), 1);
+    assert_eq!(found.files[0].path, "Camera/a.jpg");
+    assert_eq!(found.files[0].size, 5);
+    assert!(found.files[0].modified > 1_700_000_000);
 
     // Names taken by a folder or link are avoided rather than overwritten.
     let phone = files(&[("Camera/folder.jpg", 1), ("Camera/link.jpg", 5)]);
-    let result = plan(&phone, &scan, DriveRules::default());
+    let result = plan(&phone, &found, DriveRules::default(), &Different::new());
     assert_eq!(
         pairs(&result.copy),
         [
@@ -166,31 +167,26 @@ fn scans_a_real_folder() {
         ]
     );
 
-    assert!(drive::scan(&dir.path().join("missing")).is_err());
+    assert!(scan(&dir.path().join("missing")).is_err());
 }
 
-/// Runs the phone's listing command in this computer's shell.
 #[test]
-fn listing_command_works_with_awkward_names() {
+fn phone_scan_separates_media_from_the_rest() {
     let dir = tempfile::tempdir().unwrap();
-    let real = dir.path().join("Bob's $(pics)");
-    fs::create_dir_all(real.join("sub folder")).unwrap();
-    fs::write(real.join("sub folder/it's a \"photo\" é.jpg"), "123").unwrap();
-    fs::write(real.join("line\nbreak.jpg"), "1").unwrap();
-    // /sdcard is a link on Android, so list through one here too.
-    let link = dir.path().join("sd'card");
-    symlink(&real, &link).unwrap();
-    let folder = link.to_str().unwrap();
-
-    let output = Command::new("sh")
-        .args(["-c", &list_command(folder)])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-
-    let scan = parse_listing(folder, &output.stdout);
-    assert_eq!(scan.media.len(), 1, "{scan:?}");
-    assert_eq!(scan.media[0].path, "sub folder/it's a \"photo\" é.jpg");
-    assert_eq!(scan.media[0].size, 3);
-    assert_eq!(scan.problems.len(), 1, "{scan:?}");
+    fs::create_dir_all(dir.path().join(".thumbnails")).unwrap();
+    for name in [
+        "it's a \"photo\" é.jpg",
+        "line\nbreak.mp4",
+        "notes.txt",
+        ".trashed-1-a.jpg",
+        ".thumbnails/1.jpg",
+    ] {
+        fs::write(dir.path().join(name), "123").unwrap();
+    }
+    let found = phone::scan(dir.path()).unwrap();
+    let mut media: Vec<_> = found.media.iter().map(|f| f.path.as_str()).collect();
+    media.sort();
+    assert_eq!(media, ["it's a \"photo\" é.jpg", "line\nbreak.mp4"]);
+    assert_eq!(found.ignored, ["notes.txt"]);
+    assert!(found.problems.is_empty());
 }

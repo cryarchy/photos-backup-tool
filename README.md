@@ -2,11 +2,11 @@
 
 A simple desktop app that copies the photos and videos on your Android phone to an external drive, so you don't have to pay for cloud storage.
 
-> **Status:** In development, and not usable yet. The part that decides what to copy is built; copying and the app window come next.
+> **Status:** In development, and not usable yet. Comparing, copying and checking work from the terminal; the app window comes next.
 
 ## How it works
 
-1. Connect your phone and external drive to the computer.
+1. Connect your phone and external drive to the computer. On the phone, choose **File transfer** in the USB notification.
 2. Choose the phone folder to back up, such as the camera folder.
 3. Choose the backup folder on the external drive.
 4. Click **Back up** and watch the progress.
@@ -62,10 +62,11 @@ Take care with these:
 - A Linux computer
 - An Android phone and a USB cable
 - An external drive with enough free space
-- **USB debugging** turned on in the phone's settings (a one-time step)
+- **File transfer** chosen on the phone each time you connect it. No app or special settings are needed on the phone.
 
 ## Good to know
 
+- The app keeps a small hidden folder, `.photos-backup-tool`, in your backup folder to remember which copies it has checked. Deleting it is harmless, but the next backup will take longer.
 - The drive becomes your only copy of anything you delete from your phone and Google. Keep a second copy of whatever you can't afford to lose.
 - If you delete a photo from the drive but it is still on the phone, the next backup copies it again.
 - If you move or rename a photo on the phone, it is copied again as a new photo.

@@ -2,11 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::drive::{DriveRules, DriveScan};
+use crate::drive::DriveRules;
+use crate::scan::Scan;
 use crate::{FileEntry, Problem};
 
 /// A phone file and its place in the backup folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Pairing {
     pub source: FileEntry,
     /// Path relative to the backup folder.
@@ -30,10 +31,14 @@ impl Plan {
     }
 }
 
+/// Phone and drive paths of same-sized files whose contents turned out to differ.
+pub type Different = HashSet<(String, String)>;
+
 /// Plans a backup. Never plans to replace or remove anything on the drive.
-pub fn plan(phone: &[FileEntry], drive: &DriveScan, rules: DriveRules) -> Plan {
+pub fn plan(phone: &[FileEntry], drive: &Scan, rules: DriveRules, different: &Different) -> Plan {
     let mut planner = Planner {
         rules,
+        different,
         on_drive: HashMap::new(),
         claimed: HashSet::new(),
         plan: Plan::default(),
@@ -70,8 +75,9 @@ pub fn plan(phone: &[FileEntry], drive: &DriveScan, rules: DriveRules) -> Plan {
     planner.plan
 }
 
-struct Planner {
+struct Planner<'a> {
     rules: DriveRules,
+    different: &'a Different,
     /// Names in use on the drive, with the size if it is a file.
     on_drive: HashMap<String, Option<u64>>,
     /// Names already paired with a phone file in this plan.
@@ -79,7 +85,7 @@ struct Planner {
     plan: Plan,
 }
 
-impl Planner {
+impl Planner<'_> {
     fn key(&self, path: &str) -> String {
         if self.rules.ignores_case {
             path.to_lowercase()
@@ -94,8 +100,9 @@ impl Planner {
         if self.claimed.contains(&key) {
             return false;
         }
+        let pair = (file.path.clone(), destination.clone());
         let present = match self.on_drive.get(&key) {
-            Some(&size) if size == Some(file.size) => true,
+            Some(&size) if size == Some(file.size) && !self.different.contains(&pair) => true,
             Some(_) => return false,
             None => false,
         };

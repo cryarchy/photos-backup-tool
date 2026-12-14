@@ -1,79 +1,61 @@
-//! Reads the backup folder and describes the limits of the drive it is on.
+//! Describes the drive that holds the backup folder.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
-use crate::{FileEntry, Problem};
-
-#[derive(Debug, Default)]
-pub struct DriveScan {
-    pub files: Vec<FileEntry>,
-    /// Folders, links and so on: names that are taken but hold no backup.
-    pub other: Vec<String>,
-    pub problems: Vec<Problem>,
+/// Free space, in bytes, on the drive holding `folder`.
+pub fn free_space(folder: &Path) -> io::Result<u64> {
+    let stats = rustix::fs::statvfs(folder)?;
+    Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
-/// Lists everything in the backup folder. Links are not followed.
-///
-/// Fails only if the folder itself cannot be read. Unreadable subfolders, such
-/// as `lost+found`, are reported in `problems`.
-pub fn scan(root: &Path) -> io::Result<DriveScan> {
-    let mut result = DriveScan::default();
-    let mut pending = vec![(fs::read_dir(root)?, String::new())];
-    while let Some((folder, prefix)) = pending.pop() {
-        for item in folder {
-            let item = match item {
-                Ok(item) => item,
-                Err(error) => {
-                    result.problems.push(problem(&prefix, &error));
-                    continue;
-                }
-            };
-            let name = item.file_name();
-            // Names that are not valid text cannot match a phone file.
-            let Some(name) = name.to_str() else { continue };
-            let path = format!("{prefix}{name}");
-            // DirEntry::metadata does not follow links.
-            let metadata = match item.metadata() {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    result.problems.push(problem(&path, &error));
-                    result.other.push(path);
-                    continue;
-                }
-            };
-            if metadata.is_file() {
-                let modified = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |age| age.as_secs() as i64);
-                result.files.push(FileEntry {
-                    path,
-                    size: metadata.len(),
-                    modified,
-                });
-                continue;
-            }
-            if metadata.is_dir() {
-                match fs::read_dir(item.path()) {
-                    Ok(folder) => pending.push((folder, format!("{path}/"))),
-                    Err(error) => result.problems.push(problem(&path, &error)),
-                }
-            }
-            result.other.push(path);
+/// The limits of the drive holding `folder`.
+pub fn rules(folder: &Path) -> io::Result<DriveRules> {
+    let folder = folder.canonicalize()?;
+    let mounts = fs::read("/proc/self/mountinfo")?;
+    let filesystem = filesystem(&mounts, &folder).unwrap_or_default();
+    Ok(DriveRules::for_filesystem(&filesystem))
+}
+
+/// Finds the filesystem type of `path` in the contents of /proc/self/mountinfo.
+fn filesystem(mounts: &[u8], path: &Path) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for line in mounts.split(|&b| b == b'\n') {
+        let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
+        let separator = fields.iter().position(|f| *f == b"-");
+        let (Some(mount), Some(separator)) = (fields.get(4), separator) else {
+            continue;
+        };
+        let Some(kind) = fields.get(separator + 1) else {
+            continue;
+        };
+        let mount = unescape(mount);
+        // The longest match is the innermost mount; later lines cover earlier ones.
+        if path.starts_with(OsStr::from_bytes(&mount))
+            && best.as_ref().is_none_or(|(len, _)| mount.len() >= *len)
+        {
+            best = Some((mount.len(), String::from_utf8_lossy(kind).into_owned()));
         }
     }
-    Ok(result)
+    best.map(|(_, kind)| kind)
 }
 
-fn problem(path: &str, error: &io::Error) -> Problem {
-    Problem {
-        path: path.into(),
-        reason: format!("Could not be read: {error}"),
+/// Mount paths write spaces and similar characters as `\040`.
+fn unescape(text: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
+    let mut rest = text;
+    while let Some((&first, tail)) = rest.split_first() {
+        let code = (first == b'\\')
+            .then(|| std::str::from_utf8(tail.get(..3)?).ok())
+            .flatten()
+            .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+        result.push(code.unwrap_or(first));
+        rest = if code.is_some() { &tail[3..] } else { tail };
     }
+    result
 }
 
 /// What the drive's format allows.
@@ -117,5 +99,19 @@ impl DriveRules {
                         .chars()
                         .any(|c| c.is_control() || r#""*:<>?\|"#.contains(c))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_innermost_mount() {
+        let mounts = b"29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/a rw\n\
+            90 29 8:2 / /mnt/My\\040Disk rw shared:2 - exfat /dev/b rw\n";
+        let find = |path: &str| filesystem(mounts, Path::new(path)).unwrap();
+        assert_eq!(find("/mnt/My Disk/Photos"), "exfat");
+        assert_eq!(find("/mnt/My Disk 2"), "ext4");
     }
 }
