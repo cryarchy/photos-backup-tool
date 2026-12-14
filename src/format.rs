@@ -22,6 +22,15 @@ pub fn count(number: usize, noun: &str) -> String {
     format!("{} {noun}{plural}", thousands(number))
 }
 
+/// `130` becomes `2 min 10 s`.
+pub fn duration(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds} s"),
+        (0, minutes, seconds) => format!("{minutes} min {seconds} s"),
+        (hours, minutes, _) => format!("{hours} h {minutes} min"),
+    }
+}
+
 pub fn thousands(number: usize) -> String {
     let digits = number.to_string();
     let mut result = String::new();
@@ -50,6 +59,13 @@ mod tests {
         ] {
             assert_eq!(size(bytes), expected);
         }
+    }
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(duration(5), "5 s");
+        assert_eq!(duration(130), "2 min 10 s");
+        assert_eq!(duration(3720), "1 h 2 min");
     }
 
     #[test]

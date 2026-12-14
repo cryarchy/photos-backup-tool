@@ -132,7 +132,8 @@ Google's documentation: [deleting items](https://support.google.com/photos/answe
 - **Skip** thumbnails and Android's `.trashed-*` and `.pending-*` files.
 - **File names:** FAT and exFAT drives ignore case and reject some characters, so number names that clash and report names the drive would reject.
 - **Phone states:** give a clear message when the phone is not connected, or is connected without file transfer turned on. A locked phone may show no files.
-- **Phone stops answering:** file transfer can get stuck, and a request to a stuck phone can never be interrupted, not even by ending the program. All phone access therefore happens on helper threads that can be abandoned. The app gives up after 60 seconds without data while copying, or 5 minutes while listing (large folders are slow), and the user can cancel at any time. This was seen on a real phone while listing its whole storage.
+- **Phone stops answering:** file transfer can get stuck, and a request to a stuck phone can never be interrupted, not even by ending the program. All phone access therefore happens on helper threads that can be abandoned. The app gives up after 3 minutes without data while copying, or 15 minutes while listing, and the user can cancel at any time.
+- **Very large folders:** a phone sends nothing until it has prepared the whole list. One real folder with 52,000 pictures took 2 to 6 minutes. So silence does not mean that the phone is stuck, and the window says which folder it is waiting for. The same phone also stopped answering for good after such a listing, with USB still connected; the cause is not known.
 - **Interrupted connection:** still to be tested by unplugging a real phone and drive during a copy.
 
 ## Build order

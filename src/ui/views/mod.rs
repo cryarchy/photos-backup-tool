@@ -6,6 +6,7 @@ mod preview;
 mod running;
 mod scanning;
 mod setup;
+mod steps;
 mod summary;
 
 pub use preview::PreviewView;

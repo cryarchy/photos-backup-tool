@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::media::{Kind, classify};
-use crate::scan;
+use crate::scan::{self, OnFound};
 use crate::{FileEntry, Problem};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -19,8 +19,8 @@ pub(crate) struct PhoneScan {
     pub problems: Vec<Problem>,
 }
 
-pub(crate) fn scan(folder: &Path, on_entry: &mut dyn FnMut(usize)) -> io::Result<PhoneScan> {
-    let found = scan::scan(folder, on_entry)?;
+pub(crate) fn scan(folder: &Path, on_found: OnFound) -> io::Result<PhoneScan> {
+    let found = scan::scan(folder, on_found)?;
     let mut result = PhoneScan {
         problems: found.problems,
         ..Default::default()

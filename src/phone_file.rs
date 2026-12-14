@@ -14,7 +14,8 @@ const CHUNK: usize = 1 << 20;
 /// How many chunks may wait to be written, so that a slow drive does not let a
 /// large video fill the memory.
 const CHUNKS_AHEAD: usize = 4;
-const LIMIT: Duration = Duration::from_secs(60);
+/// The first file can take a while, because the system may first list its folder.
+const LIMIT: Duration = Duration::from_secs(3 * 60);
 
 type Chunk = io::Result<Vec<u8>>;
 

@@ -30,10 +30,10 @@ pub fn App() -> Element {
                 },
             }
         },
-        Screen::Scanning { found, cancel } => {
+        Screen::Scanning { search, cancel } => {
             let cancel = cancel.clone();
             rsx! {
-                ScanningView { found: *found, on_cancel: move |_| cancel.set() }
+                ScanningView { search: search.clone(), on_cancel: move |_| cancel.set() }
             }
         }
         Screen::Preview { job, preview } => {

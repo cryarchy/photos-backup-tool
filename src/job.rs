@@ -12,13 +12,13 @@ use crate::failure::Stopped;
 use crate::patience::{SignOfLife, supervise};
 use crate::phone::{self, PhoneScan};
 use crate::plan::{Different, plan};
-use crate::progress::OnProgress;
-use crate::scan::{self, Scan};
+use crate::progress::{Device, OnProgress, Search};
+use crate::scan::{self, OnFound, Scan};
 use crate::{Problem, total_size};
 
 /// Phones can take minutes to answer for a folder with thousands of files. The
 /// user can cancel sooner.
-const LIMIT: Duration = Duration::from_secs(5 * 60);
+const LIMIT: Duration = Duration::from_secs(15 * 60);
 
 /// The two folders and what was found in them.
 #[derive(Debug)]
@@ -51,20 +51,31 @@ impl Preview {
 }
 
 impl Job {
-    /// Looks through both folders without changing them, calling `on_found` with
-    /// the number of files found so far. Set `cancel` from another thread to
+    /// Looks through both folders without changing them. Set `cancel` from another thread to
     /// stop. The error is worded for the user.
     pub fn prepare(
         phone_folder: &Path,
         backup_folder: &Path,
         cancel: &AtomicBool,
-        mut on_found: impl FnMut(usize),
+        mut on_search: impl FnMut(Search),
     ) -> Result<Self, String> {
         let phone_root = open_folder(phone_folder, "phone", cancel)?;
         let drive_root = open_folder(backup_folder, "drive", cancel)?;
         require_separate(&phone_root, &drive_root)?;
-        let drive = look_through(&drive_root, "drive", cancel, |_| {}, scan::scan)?;
-        let phone = look_through(&phone_root, "phone", cancel, &mut on_found, phone::scan)?;
+        let drive = look_through(
+            &drive_root,
+            Device::Drive,
+            cancel,
+            &mut on_search,
+            scan::scan,
+        )?;
+        let phone = look_through(
+            &phone_root,
+            Device::Phone,
+            cancel,
+            &mut on_search,
+            phone::scan,
+        )?;
         Ok(Self {
             phone,
             drive,
@@ -120,21 +131,25 @@ fn open_folder(folder: &Path, device: &str, cancel: &AtomicBool) -> Result<PathB
     })
 }
 
-/// Lists a folder with `scan`, which calls back for everything that it finds.
+/// Lists a folder with `scan`, reporting everything that it finds.
 fn look_through<T: Send + 'static>(
     folder: &Path,
-    device: &str,
+    device: Device,
     cancel: &AtomicBool,
-    on_found: impl FnMut(usize),
-    scan: fn(&Path, &mut dyn FnMut(usize)) -> io::Result<T>,
+    on_search: impl FnMut(Search),
+    scan: fn(&Path, OnFound) -> io::Result<T>,
 ) -> Result<T, String> {
     let root = folder.to_owned();
-    ask(device, cancel, on_found, move |life| {
+    ask(device.name(), cancel, on_search, move |life| {
         scan(&root, &mut |found| {
-            life.show(found);
+            life.show(Search {
+                device,
+                folder: found.folder.into(),
+                files: found.files,
+            });
         })
     })?
-    .map_err(|error| unreadable(device, &error))
+    .map_err(|error| unreadable(device.name(), &error))
 }
 
 /// Does `work` that depends on a device, without waiting forever.

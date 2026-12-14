@@ -260,6 +260,30 @@ summary:focus-visible {
     white-space: nowrap;
 }
 
+.one-line + .progress {
+    margin-top: var(--space-s);
+}
+
+/* Steps */
+
+.steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-s) var(--space-l);
+    padding: 0;
+    list-style: none;
+    color: var(--text-muted);
+}
+
+.step.done {
+    color: var(--success);
+}
+
+.step.current {
+    color: var(--accent);
+    font-weight: 600;
+}
+
 /* Item list */
 
 .item-list summary {

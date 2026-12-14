@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 use futures_util::StreamExt;
 use photos_backup_tool::backup::Report;
 use photos_backup_tool::job::{Job, Preview};
-use photos_backup_tool::progress::Progress;
+use photos_backup_tool::progress::{Progress, Search};
 use tokio::sync::watch;
 use tokio::task::{JoinError, spawn_blocking};
 
@@ -21,8 +21,8 @@ pub enum Screen {
         error: Option<String>,
     },
     Scanning {
-        /// Files found on the phone so far.
-        found: usize,
+        /// Missing until the folders have been opened.
+        search: Option<Search>,
         cancel: CancelFlag,
     },
     Preview {
@@ -105,19 +105,19 @@ async fn prepare(
 ) -> Screen {
     let cancel = CancelFlag::default();
     screen.set(Screen::Scanning {
-        found: 0,
+        search: None,
         cancel: cancel.clone(),
     });
     let flag = cancel.clone();
-    let work = move |updates: Updates<usize>| {
-        let on_found = |count| updates.show(count);
-        let job = Job::prepare(&phone_folder, &backup_folder, &flag.0, on_found)?;
+    let work = move |updates: Updates<Search>| {
+        let on_search = |search| updates.show(search);
+        let job = Job::prepare(&phone_folder, &backup_folder, &flag.0, on_search)?;
         let preview = job.preview();
         Ok::<_, String>((Arc::new(job), preview))
     };
     let show = |latest| {
-        if let Screen::Scanning { found, .. } = &mut *screen.write() {
-            *found = latest;
+        if let Screen::Scanning { search, .. } = &mut *screen.write() {
+            *search = Some(latest);
         }
     };
     match in_background(work, show).await {

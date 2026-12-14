@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use photos_backup_tool::backup::Report;
 use photos_backup_tool::job::Job;
-use photos_backup_tool::progress::{Progress, Stage};
+use photos_backup_tool::progress::{Device, Progress, Search, Stage};
 use tempfile::TempDir;
 
 struct Setup {
@@ -307,16 +307,43 @@ fn progress_reaches_the_total() {
 }
 
 #[test]
-fn preparing_counts_files_and_can_be_cancelled() {
-    let setup = Setup::new(&[("a.jpg", "aaa"), ("Camera/b.jpg", "bb")], &[]);
-    let prepare = |cancel: bool, on_found: &mut dyn FnMut(usize)| {
+fn searching_reports_each_folder_and_can_be_cancelled() {
+    let setup = Setup::new(
+        &[("a.jpg", "aaa"), ("Camera/b.jpg", "bb")],
+        &[("old.jpg", "o")],
+    );
+    let prepare = |cancel: bool, on_search: &mut dyn FnMut(Search)| {
         let cancel = AtomicBool::new(cancel);
-        Job::prepare(setup.phone.path(), setup.drive.path(), &cancel, on_found)
+        Job::prepare(setup.phone.path(), setup.drive.path(), &cancel, on_search)
     };
-    let mut found = 0;
-    assert!(prepare(false, &mut |count| found = count).is_ok());
-    assert_eq!(found, 2);
+    let mut seen = Vec::new();
+    assert!(prepare(false, &mut |search| seen.push(search)).is_ok());
+    let search = |device, folder: &str, files| Search {
+        device,
+        folder: folder.into(),
+        files,
+    };
+    assert_eq!(seen.first(), Some(&search(Device::Drive, "", 0)));
+    assert!(seen.contains(&search(Device::Drive, "", 1)));
+    assert!(seen.contains(&search(Device::Phone, "Camera", 1)));
+    assert_eq!(seen.last(), Some(&search(Device::Phone, "Camera", 2)));
     assert!(prepare(true, &mut |_| {}).is_err());
+}
+
+#[test]
+fn progress_follows_the_current_file() {
+    let big = "x".repeat(3 << 20);
+    let setup = Setup::new(&[("a.mp4", &big), ("b.jpg", "bbb")], &[]);
+    let mut seen = Vec::new();
+    setup.run_with(&AtomicBool::new(false), &mut |p| {
+        assert!(p.file_bytes_done <= p.file_size && p.bytes_done <= p.bytes_total);
+        seen.push((p.file.clone(), p.file_bytes_done, p.is_finishing_file()));
+    });
+    let size = 3 << 20;
+    assert_eq!(seen[0], ("a.mp4".into(), 0, false));
+    assert!(seen.iter().any(|(_, done, _)| (1..size).contains(done)));
+    assert!(seen.contains(&("a.mp4".into(), size, true)));
+    assert!(seen.contains(&("b.jpg".into(), 0, false)));
 }
 
 /// A pipe that nobody writes to never answers, like a phone that is stuck.
