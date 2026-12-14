@@ -1,0 +1,76 @@
+# Photos Backup Tool
+
+A simple desktop app that copies the photos and videos on your Android phone to an external drive, so you don't have to pay for cloud storage.
+
+> **Status:** In development, and not usable yet. The part that decides what to copy is built; copying and the app window come next.
+
+## How it works
+
+1. Connect your phone and external drive to the computer.
+2. Choose the phone folder to back up, such as the camera folder.
+3. Choose the backup folder on the external drive.
+4. Click **Back up** and watch the progress.
+
+The app remembers your folders for next time.
+
+## What happens to your photos and videos
+
+| Situation | Result |
+| --- | --- |
+| On the phone, not on the drive | Copied to the drive |
+| On both | Skipped |
+| On the drive, no longer on the phone | Kept on the drive |
+| Same name, but a different size (e.g. edited) | Both versions are kept |
+| Not a supported photo or video type | Not copied, but listed in the summary |
+
+**The app never deletes or changes anything on your phone, and never deletes or replaces a photo or video on your drive.** Deleting is always done by you, on the phone.
+
+## Freeing up Google storage
+
+Once a backup is finished, you can delete items from your phone and your Google account together:
+
+1. Check that the app's summary shows **no failures**, and open a few items on the drive.
+2. On your phone, delete the items in the **Google Photos** app. With backup turned on, this removes them from both the phone and your Google account.
+3. Empty the trash in Google Photos. Items in the trash still count towards your storage until you do, but emptying it is permanent.
+
+Take care with these:
+
+- **Don't use "Free up space"** in Google Photos. It only clears the phone and leaves the Google copies, which still use your storage.
+- **Other gallery apps** may not remove the Google copy.
+- **Files saved in Google Drive itself** are separate from Google Photos. Delete those in the Drive app.
+
+## Features
+
+**First version**
+
+- Folder selection for both the phone and the drive
+- Photos and videos
+- A preview of how many items will be copied, and the space they need
+- Copy progress, with a cancel button
+- Original dates and subfolders preserved
+- Safe to interrupt: run it again and it picks up the remaining items
+- A check that each copy matches the original
+- A summary at the end, listing anything that could not be copied or checked
+
+**Possible later additions**
+
+- Backup over Wi-Fi
+- Finding duplicate photos
+
+## What you need
+
+- A Linux computer
+- An Android phone and a USB cable
+- An external drive with enough free space
+- **USB debugging** turned on in the phone's settings (a one-time step)
+
+## Good to know
+
+- The drive becomes your only copy of anything you delete from your phone and Google. Keep a second copy of whatever you can't afford to lose.
+- If you delete a photo from the drive but it is still on the phone, the next backup copies it again.
+- If you move or rename a photo on the phone, it is copied again as a new photo.
+- Items stored only in Google Photos, and no longer on the phone, are **not** backed up. Download them to the phone before deleting them.
+
+## More detail
+
+See the [technical design](docs/technical-design.md) for the tools used and why.

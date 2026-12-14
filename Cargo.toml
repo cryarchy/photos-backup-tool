@@ -1,0 +1,10 @@
+[package]
+name = "photos-backup-tool"
+version = "0.1.0"
+edition = "2024"
+description = "Back up photos and videos from an Android phone to an external drive"
+
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3"
