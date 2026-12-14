@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,6 +157,7 @@ fn a_copy_that_changed_later_is_not_trusted() {
     assert_eq!(setup.on_drive("a.jpg"), "bad");
 }
 
+#[cfg(unix)]
 #[test]
 fn one_bad_file_does_not_stop_the_rest() {
     let setup = Setup::new(&[("a.jpg", "aaa"), ("b.jpg", "bbb")], &[]);
@@ -269,6 +271,7 @@ fn preview_describes_the_backup_without_changing_anything() {
     assert_eq!(setup.drive_files(), ["a.jpg"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn unreadable_phone_folders_count_as_failures() {
     let setup = Setup::new(&[("a.jpg", "aaa"), ("locked/b.jpg", "bbb")], &[]);

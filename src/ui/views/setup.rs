@@ -7,6 +7,13 @@ use photos_backup_tool::settings::Settings;
 use crate::ui::components::{Button, ButtonKind, FolderField, Notice, Page, Tone};
 use crate::ui::folder_dialog;
 
+const PHONE_HINT: &str = if cfg!(windows) {
+    "Phones connected by USB cannot be opened on Windows yet. Choose an ordinary folder, such as \
+    one on the phone's memory card."
+} else {
+    "Connect the phone by USB and choose “File transfer” on it. Photos are usually in DCIM."
+};
+
 /// Where the folders are chosen.
 #[component]
 pub fn SetupView(
@@ -55,7 +62,7 @@ fn PhoneField(settings: Settings, on_change: EventHandler<Settings>) -> Element 
     rsx! {
         FolderField {
             label: "Phone folder",
-            hint: "Connect the phone by USB and choose “File transfer” on it. Photos are usually in DCIM.",
+            hint: PHONE_HINT,
             value,
             on_choose: choose,
         }

@@ -111,18 +111,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("Camera/folder.jpg")).unwrap();
         fs::write(dir.path().join("Camera/a.jpg"), "12345").unwrap();
-        std::os::unix::fs::symlink("a.jpg", dir.path().join("Camera/link.jpg")).unwrap();
 
         let mut found = scan(dir.path()).unwrap();
         found.other.sort();
         assert_eq!(found.files.len(), 1);
         assert_eq!(found.file("Camera/a.jpg").unwrap().size, 5);
         assert!(found.file("Camera/a.jpg").unwrap().modified > 1_700_000_000);
-        assert_eq!(
-            found.other,
-            ["Camera", "Camera/folder.jpg", "Camera/link.jpg"]
-        );
+        assert_eq!(found.other, ["Camera", "Camera/folder.jpg"]);
 
         assert!(scan(&dir.path().join("missing")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_links() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.jpg"), "12345").unwrap();
+        std::os::unix::fs::symlink("a.jpg", dir.path().join("link.jpg")).unwrap();
+        let found = scan(dir.path()).unwrap();
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.other, ["link.jpg"]);
     }
 }

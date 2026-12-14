@@ -1,7 +1,7 @@
 //! Carries out a backup: confirms existing copies, then copies what is missing.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,7 @@ use crate::job::Job;
 use crate::plan::{Different, Plan, plan};
 use crate::progress::{OnProgress, Stage, Tracker};
 use crate::records::{Record, Records};
-use crate::{Pairing, Problem, copier, drive, format, total_size};
+use crate::{Pairing, Problem, copier, drive, format, platform, total_size};
 
 /// What happened. Only files in `copied` and `already_there` are backed up.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -227,8 +227,7 @@ impl<'a> Backup<'a> {
 
     /// Contents are saved as each file is copied; this also saves the new names.
     fn save_names(&self) -> Result<(), Stopped> {
-        File::open(&self.job.drive_root)
-            .and_then(|root| Ok(rustix::fs::syncfs(root)?))
+        platform::save_names(&self.job.drive_root)
             .map_err(|error| Stopped(format!("The drive did not finish saving: {error}")))
     }
 

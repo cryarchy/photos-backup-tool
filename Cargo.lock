@@ -2906,12 +2906,14 @@ dependencies = [
  "dirs 7.0.0",
  "futures-util",
  "gtk",
+ "rfd",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

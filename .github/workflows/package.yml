@@ -1,0 +1,70 @@
+# Builds the files that people download. Used by the other workflows.
+name: Package
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with the dioxus version in Cargo.toml.
+  DIOXUS_CLI: dioxus-cli@0.7.10
+
+jobs:
+  linux:
+    # The oldest supported version, so that the app also runs on older systems.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: ${{ env.DIOXUS_CLI }}
+      - name: Build the AppImage
+        run: dx bundle --release --desktop --package-types appimage --out-dir dist
+      - name: Make sure that it starts
+        run: |
+          # It should still be running when the time is up, which is status 124.
+          status=0
+          timeout 15 xvfb-run -a dist/*.AppImage || status=$?
+          test "$status" -eq 124
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: ${{ env.DIOXUS_CLI }}
+      - name: Build the installer
+        run: dx bundle --release --desktop --package-types msi --out-dir dist
+      - name: Add the app on its own
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          cp target/dx/photos-backup-tool/release/windows/app/photos-backup-tool.exe \
+            "dist/photos-backup-tool_${version}_x64.exe"
+          ls -l dist
+      - name: Make sure that it starts
+        shell: pwsh
+        run: |
+          $app = Start-Process (Get-Item dist/*.exe) -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "The app closed with status $($app.ExitCode)" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            dist/*.msi
+            dist/*.exe
+          if-no-files-found: error

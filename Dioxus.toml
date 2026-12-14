@@ -1,0 +1,10 @@
+[application]
+name = "photos-backup-tool"
+
+[bundle]
+identifier = "io.github.cryarchy.photos-backup-tool"
+publisher = "Photos Backup"
+icon = ["assets/icon.png", "assets/icon.ico"]
+category = "Utility"
+short_description = "Back up phone photos and videos to a drive"
+long_description = "Copies photos and videos from an Android phone to an external drive, and checks every copy."

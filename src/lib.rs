@@ -16,6 +16,7 @@ pub mod job;
 mod media;
 pub mod phone;
 mod plan;
+mod platform;
 pub mod progress;
 mod records;
 mod scan;

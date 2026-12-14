@@ -1,5 +1,3 @@
-//! Asks the user for a folder.
-//!
 //! Uses GTK's own window, because it returns an ordinary path for a folder on a
 //! phone. The desktop "portal" window may return an `mtp://` address instead.
 

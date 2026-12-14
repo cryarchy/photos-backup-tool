@@ -7,12 +7,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
 
-use rustix::fs::{Advice, CWD, RenameFlags, fadvise, renameat_with};
-use rustix::io::Errno;
-
-use crate::FileEntry;
 use crate::checksum::{self, OnRead};
 use crate::failure::Failure;
+use crate::{FileEntry, platform};
 
 /// Copies `source`, described by `entry`, to `destination` by way of `partial`,
 /// which must be on the same drive. Returns the checksum.
@@ -53,9 +50,7 @@ fn write(
     let modified = Duration::from_secs(entry.modified.max(0) as u64);
     output.set_modified(UNIX_EPOCH + modified)?;
     output.sync_all()?;
-    // Forget the copy held in memory, so that confirming it reads the drive.
-    // Failing to do so only makes that check weaker.
-    let _ = fadvise(&output, 0, None, Advice::DontNeed);
+    platform::forget_cached(&output);
     Ok(checksum)
 }
 
@@ -71,17 +66,5 @@ fn put_in_place(partial: &Path, destination: &Path) -> io::Result<()> {
     if let Some(folder) = destination.parent() {
         fs::create_dir_all(folder)?;
     }
-    rename_without_replacing(partial, destination)
-}
-
-fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
-    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-        // Some drive formats do not support this, so check first instead.
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => match fs::symlink_metadata(to) {
-            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
-            Err(error) => Err(error),
-        },
-        result => Ok(result?),
-    }
+    platform::rename_without_replacing(partial, destination)
 }
