@@ -2,18 +2,24 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use photos_backup_tool::phone;
 use photos_backup_tool::settings::Settings;
+use photos_backup_tool::{adb, phone};
 
-use crate::ui::components::{Button, ButtonKind, FolderField, Notice, Page, Tone};
+use super::phone_folder_picker::PhoneFolderPicker;
+use super::usb_debugging::test_connection;
+use crate::ui::components::{
+    Button, ButtonKind, Card, Choice, ChoiceOption, FolderField, Notice, Page, Tone,
+};
 use crate::ui::folder_dialog;
 
-const PHONE_HINT: &str = if cfg!(windows) {
-    "Phones connected by USB cannot be opened on Windows yet. Choose an ordinary folder, such as \
-    one on the phone's memory card."
+const SHARED_HINT: &str = if cfg!(windows) {
+    "Phones connected for “File transfer” cannot be opened on Windows yet. Use USB debugging, or \
+    choose an ordinary folder, such as one on the phone's memory card."
 } else {
     "Connect the phone by USB and choose “File transfer” on it. Photos are usually in DCIM."
 };
+
+const USB_DEBUGGING_HINT: &str = "Connect the phone by USB. Photos are usually in DCIM.";
 
 const START_FOLDER_LIMIT: Duration = Duration::from_secs(3);
 
@@ -25,7 +31,32 @@ pub fn SetupView(
     on_change: EventHandler<Settings>,
     on_continue: EventHandler,
 ) -> Element {
-    let ready = settings.phone_folder.is_some() && settings.backup_folder.is_some();
+    let mut picking = use_signal(|| false);
+    let usb_debugging = settings.usb_debugging;
+    let mut test = use_resource(use_reactive!(|usb_debugging| async move {
+        match usb_debugging {
+            true => Some(test_connection().await),
+            false => None,
+        }
+    }));
+    if picking() {
+        let start = settings.phone_path.clone();
+        return rsx! {
+            PhoneFolderPicker {
+                start,
+                on_choose: move |path| {
+                    picking.set(false);
+                    on_change.call(Settings {
+                        phone_path: Some(path),
+                        ..settings.clone()
+                    });
+                },
+                on_cancel: move |_| picking.set(false),
+            }
+        };
+    }
+    let connected = !usb_debugging || matches!(&*test.read(), Some(Some(Ok(_))));
+    let ready = connected && settings.phone().is_some() && settings.backup_folder.is_some();
     rsx! {
         Page {
             title: "Back up your phone",
@@ -41,8 +72,79 @@ pub fn SetupView(
             if let Some(error) = error {
                 Notice { tone: Tone::Error, "{error}" }
             }
-            PhoneField { settings: settings.clone(), on_change }
+            ConnectionField { settings: settings.clone(), on_change }
+            if usb_debugging {
+                ConnectionTest {
+                    result: test.read().clone().flatten(),
+                    on_retry: move |_| test.restart(),
+                }
+                FolderField {
+                    label: "Phone folder",
+                    hint: USB_DEBUGGING_HINT,
+                    value: settings.phone_path.as_deref().map(adb::describe),
+                    on_choose: move |_| picking.set(true),
+                }
+            } else {
+                PhoneField { settings: settings.clone(), on_change }
+            }
             BackupField { settings, on_change }
+        }
+    }
+}
+
+#[component]
+fn ConnectionField(settings: Settings, on_change: EventHandler<Settings>) -> Element {
+    let options = vec![
+        ChoiceOption {
+            label: "File transfer",
+            detail: "Needs no change to the phone's settings, but can be slow, and can stop \
+                responding with folders that hold tens of thousands of files."
+                .into(),
+        },
+        ChoiceOption {
+            label: "USB debugging",
+            detail: "Faster and more reliable. Turn it on in the phone's Developer options, and \
+                turn it off again when you are done, as it gives this computer full access to \
+                the phone."
+                .into(),
+        },
+    ];
+    rsx! {
+        Card {
+            p { class: "folder-field-label", "Connect the phone by" }
+            Choice {
+                name: "connection",
+                options,
+                selected: usize::from(settings.usb_debugging),
+                on_select: move |index| {
+                    on_change.call(Settings {
+                        usb_debugging: index == 1,
+                        ..settings.clone()
+                    })
+                },
+            }
+        }
+    }
+}
+
+/// Shows whether the phone answers by USB debugging. Nothing can start until it does.
+#[component]
+fn ConnectionTest(result: Option<Result<String, String>>, on_retry: EventHandler) -> Element {
+    let testing = result.is_none();
+    rsx! {
+        match result {
+            None => rsx! {
+                Notice { tone: Tone::Warning, "Testing the connection to the phone…" }
+            },
+            Some(Ok(model)) => rsx! {
+                Notice { tone: Tone::Success, "Connected to {model} by USB debugging." }
+            },
+            Some(Err(error)) => rsx! {
+                Notice { tone: Tone::Error, "{error}" }
+            },
+        }
+        div {
+            Button { label: "Test again", disabled: testing, on_click: on_retry }
         }
     }
 }
@@ -67,7 +169,7 @@ fn PhoneField(settings: Settings, on_change: EventHandler<Settings>) -> Element 
     rsx! {
         FolderField {
             label: "Phone folder",
-            hint: PHONE_HINT,
+            hint: SHARED_HINT,
             value,
             on_choose: choose,
         }

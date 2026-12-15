@@ -7,6 +7,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use photos_backup_tool::backup::Report;
 use photos_backup_tool::job::Job;
+#[cfg(unix)]
+use photos_backup_tool::phone::PhoneFolder;
 use photos_backup_tool::progress::{Device, Progress, Search, Stage};
 use tempfile::TempDir;
 
@@ -368,4 +370,82 @@ fn a_phone_that_stops_responding_can_be_cancelled() {
     assert_eq!(report.stopped.as_deref(), Some("The backup was cancelled"));
     assert_eq!(report.copied.len(), 1);
     assert_eq!(setup.drive_files(), ["a.jpg"]);
+}
+
+/// Uses a stand-in for adb that runs the phone's commands on this computer.
+#[cfg(unix)]
+fn usb_debugging(folder: &Path) -> PhoneFolder {
+    static FAKE: std::sync::Once = std::sync::Once::new();
+    FAKE.call_once(|| {
+        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-adb");
+        // Set once, before any test uses it.
+        unsafe { std::env::set_var(photos_backup_tool::adb::PROGRAM_VARIABLE, fake) };
+    });
+    PhoneFolder::UsbDebugging(folder.to_str().unwrap().into())
+}
+
+#[cfg(unix)]
+#[test]
+fn backs_up_by_usb_debugging() {
+    let setup = Setup::new(
+        &[
+            ("Camera/it's a.jpg", "aaa"),
+            ("b c.mp4", "bb"),
+            ("notes.txt", "x"),
+        ],
+        &[("old.jpg", "o")],
+    );
+    let cancel = AtomicBool::new(false);
+    let prepare = || {
+        Job::prepare(
+            usb_debugging(setup.phone.path()),
+            setup.drive.path(),
+            &cancel,
+            |_| {},
+        )
+        .unwrap()
+    };
+    let job = prepare();
+    assert!(job.uses_usb_debugging());
+    assert_eq!(job.preview().files_to_copy, 2);
+    assert_eq!(job.preview().ignored, ["notes.txt"]);
+    let report = job.run(&cancel, &mut |_| {}).unwrap();
+    assert_eq!((report.copied.len(), report.failed.len()), (2, 0));
+    assert_eq!(setup.on_drive("Camera/it's a.jpg"), "aaa");
+    assert_eq!(setup.on_drive("b c.mp4"), "bb");
+    let modified = fs::metadata(setup.drive.path().join("b c.mp4"))
+        .unwrap()
+        .modified();
+    assert_eq!(
+        modified.unwrap(),
+        UNIX_EPOCH + Duration::from_secs(1_600_000_000)
+    );
+
+    let again = prepare();
+    assert_eq!(again.preview().files_to_copy, 0);
+    let report = again.run(&cancel, &mut |_| {}).unwrap();
+    assert_eq!((report.copied.len(), report.already_there.len()), (0, 2));
+}
+
+#[cfg(unix)]
+#[test]
+fn usb_debugging_reports_files_that_cannot_be_read() {
+    let setup = Setup::new(&[("a.jpg", "aaa"), ("b.jpg", "bbb")], &[]);
+    let cancel = AtomicBool::new(false);
+    let job = Job::prepare(
+        usb_debugging(setup.phone.path()),
+        setup.drive.path(),
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    fs::remove_file(setup.phone.path().join("b.jpg")).unwrap();
+    let report = job.run(&cancel, &mut |_| {}).unwrap();
+    assert_eq!(report.copied.len(), 1);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].path, "b.jpg");
+    assert_eq!(setup.drive_files(), ["a.jpg"]);
+
+    let missing = usb_debugging(&setup.phone.path().join("missing"));
+    assert!(Job::prepare(missing, setup.drive.path(), &cancel, |_| {}).is_err());
 }

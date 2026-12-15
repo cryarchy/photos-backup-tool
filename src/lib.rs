@@ -5,6 +5,7 @@
 //!
 //! [`job::Job`] is the way in: prepare one, show its preview, then run it.
 
+pub mod adb;
 mod app_folder;
 pub mod backup;
 mod checksum;

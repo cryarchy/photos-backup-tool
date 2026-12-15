@@ -9,6 +9,7 @@ use dioxus::prelude::*;
 use futures_util::StreamExt;
 use photos_backup_tool::backup::Report;
 use photos_backup_tool::job::{Job, Preview};
+use photos_backup_tool::phone::PhoneFolder;
 use photos_backup_tool::progress::{Progress, Search};
 use tokio::sync::watch;
 use tokio::task::{JoinError, spawn_blocking};
@@ -36,6 +37,8 @@ pub enum Screen {
     Summary {
         report: Report,
         ignored: Vec<String>,
+        /// Whether to remind the user to turn USB debugging off.
+        usb_debugging: bool,
     },
 }
 
@@ -66,7 +69,7 @@ impl CancelFlag {
 
 pub enum Command {
     Prepare {
-        phone_folder: PathBuf,
+        phone_folder: PhoneFolder,
         backup_folder: PathBuf,
     },
     Run(Arc<Job>),
@@ -99,7 +102,7 @@ fn discard_waiting(commands: &mut UnboundedReceiver<Command>) {
 }
 
 async fn prepare(
-    phone_folder: PathBuf,
+    phone_folder: PhoneFolder,
     backup_folder: PathBuf,
     mut screen: Signal<Screen>,
 ) -> Screen {
@@ -111,7 +114,7 @@ async fn prepare(
     let flag = cancel.clone();
     let work = move |updates: Updates<Search>| {
         let on_search = |search| updates.show(search);
-        let job = Job::prepare(&phone_folder, &backup_folder, &flag.0, on_search)?;
+        let job = Job::prepare(phone_folder, &backup_folder, &flag.0, on_search)?;
         let preview = job.preview();
         Ok::<_, String>((Arc::new(job), preview))
     };
@@ -135,6 +138,7 @@ async fn run(job: Arc<Job>, mut screen: Signal<Screen>) -> Screen {
         cancel: cancel.clone(),
     });
     let ignored = job.preview().ignored;
+    let usb_debugging = job.uses_usb_debugging();
     let work = move |updates: Updates<Progress>| {
         job.run(&cancel.0, &mut |progress| updates.show(progress))
     };
@@ -144,7 +148,11 @@ async fn run(job: Arc<Job>, mut screen: Signal<Screen>) -> Screen {
         }
     };
     match in_background(work, show).await {
-        Ok(Ok(report)) => Screen::Summary { report, ignored },
+        Ok(Ok(report)) => Screen::Summary {
+            report,
+            ignored,
+            usb_debugging,
+        },
         Ok(Err(error)) => Screen::failed(format!("The backup could not start: {error}")),
         Err(error) => Screen::failed(error),
     }

@@ -1,15 +1,90 @@
 //! Finds the phone, and the photos and videos in a phone folder.
 //!
-//! The phone is connected in "File transfer" mode, so the desktop shows it as
-//! an ordinary, if slow, folder.
+//! The phone is reached in one of two ways. In "File transfer" mode the desktop
+//! shows it as an ordinary, if slow, folder. With USB debugging, see [`Adb`].
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
+use crate::adb::{self, Adb};
 use crate::media::{Kind, classify};
-use crate::scan::{self, OnFound};
+use crate::phone_file::PhoneFile;
+use crate::scan::{self, OnFound, Scan};
 use crate::{FileEntry, Problem};
+
+/// The chosen phone folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhoneFolder {
+    /// A folder on this computer, such as a phone in "File transfer" mode.
+    Shared(PathBuf),
+    /// A folder on the phone, such as `/sdcard/DCIM`, reached by USB debugging.
+    UsbDebugging(String),
+}
+
+impl From<&Path> for PhoneFolder {
+    fn from(folder: &Path) -> Self {
+        Self::Shared(folder.to_owned())
+    }
+}
+
+impl PhoneFolder {
+    /// The folder as the user knows it.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Shared(folder) => describe(folder),
+            Self::UsbDebugging(folder) => adb::describe(folder),
+        }
+    }
+}
+
+/// An opened phone folder.
+#[derive(Debug, Clone)]
+pub(crate) enum Source {
+    Shared(PathBuf),
+    UsbDebugging(Adb, String),
+}
+
+impl Source {
+    pub fn scan(&self, on_found: OnFound) -> io::Result<PhoneScan> {
+        let found = match self {
+            Self::Shared(folder) => scan::scan(folder, on_found)?,
+            Self::UsbDebugging(adb, folder) => adb.scan(folder, on_found)?,
+        };
+        Ok(sort(found))
+    }
+
+    /// Reads the file at `path`, relative to the folder.
+    pub fn open<'a>(&self, path: &str, cancel: &'a AtomicBool) -> PhoneFile<'a> {
+        match self.clone() {
+            Self::Shared(folder) => {
+                let path = folder.join(path);
+                PhoneFile::open(move || fs::File::open(path), cancel)
+            }
+            Self::UsbDebugging(adb, folder) => {
+                let path = adb::join(&folder, path);
+                PhoneFile::open(move || adb.read(&path), cancel)
+            }
+        }
+    }
+
+    /// Fails if the folder can no longer be reached.
+    pub fn check(&self) -> io::Result<()> {
+        match self {
+            Self::Shared(folder) => fs::read_dir(folder).map(drop),
+            Self::UsbDebugging(adb, folder) => adb.check_folder(folder),
+        }
+    }
+
+    /// The folder, if it is on this computer.
+    pub fn shared(&self) -> Option<&Path> {
+        match self {
+            Self::Shared(folder) => Some(folder),
+            Self::UsbDebugging(..) => None,
+        }
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PhoneScan {
@@ -19,8 +94,8 @@ pub(crate) struct PhoneScan {
     pub problems: Vec<Problem>,
 }
 
-pub(crate) fn scan(folder: &Path, on_found: OnFound) -> io::Result<PhoneScan> {
-    let found = scan::scan(folder, on_found)?;
+/// Separates photos and videos from the rest.
+fn sort(found: Scan) -> PhoneScan {
     let mut result = PhoneScan {
         problems: found.problems,
         ..Default::default()
@@ -32,7 +107,7 @@ pub(crate) fn scan(folder: &Path, on_found: OnFound) -> io::Result<PhoneScan> {
             Kind::System => {}
         }
     }
-    Ok(result)
+    result
 }
 
 /// The main storage folder of a phone connected in "File transfer" mode.
@@ -90,7 +165,7 @@ mod tests {
         ] {
             fs::write(dir.path().join(name), "123").unwrap();
         }
-        let found = scan(dir.path(), &mut |_| {}).unwrap();
+        let found = Source::Shared(dir.path().into()).scan(&mut |_| {}).unwrap();
         let mut media: Vec<_> = found.media.iter().map(|f| f.path.as_str()).collect();
         media.sort();
         assert_eq!(media, ["clip.mp4", "it's a photo é.jpg"]);

@@ -2,7 +2,7 @@
 
 A simple desktop app that copies the photos and videos on your Android phone to an external drive, so you don't have to pay for cloud storage.
 
-> **Status:** The app works on Linux. On Windows it opens, but **cannot read a phone connected by USB yet**.
+> **Status:** The app works on Linux. On Windows, phones can only be reached with USB debugging (see below), which has not been tried there yet.
 
 ## Download
 
@@ -18,12 +18,25 @@ Windows may warn that the app is from an unknown publisher, because the files ar
 
 ## How it works
 
-1. Connect your phone and external drive to the computer. On the phone, choose **File transfer** in the USB notification.
-2. Choose the phone folder to back up, such as the camera folder.
-3. Choose the backup folder on the external drive.
-4. Click **Back up** and watch the progress.
+1. Connect your phone and external drive to the computer.
+2. Choose how to reach the phone (see [Two ways to connect](#two-ways-to-connect)).
+3. Choose the phone folder to back up, such as the camera folder.
+4. Choose the backup folder on the external drive.
+5. Click **Back up** and watch the progress.
 
-The app remembers your folders for next time.
+The app remembers your choices for next time.
+
+## Two ways to connect
+
+| | File transfer | USB debugging |
+| --- | --- | --- |
+| On the phone | Choose **File transfer** in the USB notification | Turn on **USB debugging** in Developer options, and tap **Allow** when asked |
+| On the computer | Nothing extra | Android's `adb` program (on Linux: `sudo apt install adb`; on Windows: Google's SDK Platform-Tools) |
+| Speed | Slower | Faster |
+| Very large folders (tens of thousands of files) | May stop responding | Reliable |
+| Access the computer gets | Your shared files only | Full control of the phone, while it is on |
+
+With USB debugging, the app tests the connection first and only lets you continue once the phone answers. **Turn USB debugging off again when you are done.**
 
 ## What happens to your photos and videos
 
@@ -71,10 +84,10 @@ Take care with these:
 
 ## What you need
 
-- A computer with Linux (see the note above about Windows)
+- A computer with Linux, or Windows with USB debugging (see the note above)
 - An Android phone and a USB cable
 - An external drive with enough free space
-- **File transfer** chosen on the phone each time you connect it. No app or special settings are needed on the phone.
+- **File transfer** chosen on the phone each time you connect it, or USB debugging turned on. No app is needed on the phone.
 
 ## Good to know
 

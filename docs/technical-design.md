@@ -21,6 +21,7 @@ Each module hides one decision, so that it can change without affecting the rest
 | `progress` | How progress is counted |
 | `scan` | How a folder is listed |
 | `phone`, `media` | Where the phone is found, and which files count as photos and videos |
+| `adb` | How the phone is reached with USB debugging |
 | `drive` | The drive's free space, format and limits |
 | `app_folder`, `settings` | Where the app keeps its own files |
 | `platform` | Everything that differs between Linux and Windows |
@@ -43,11 +44,11 @@ Run the app with `cargo run --release`, and the tests with `cargo test`.
 | Part | Choice |
 | --- | --- |
 | App and UI | Rust + Dioxus 0.7 (desktop) |
-| Reading from the phone | USB file transfer (MTP), through the folder the desktop provides |
+| Reading from the phone | USB file transfer (MTP), through the folder the desktop provides; or, if the user chooses, adb (USB debugging) |
 | Copying and checking | Rust |
 | Folder pickers | GTK's folder window on Linux, as it returns ordinary paths for phone folders. `rfd` on Windows |
 
-### Why file transfer instead of adb
+### File transfer or adb
 
 Both were tried with the same 41 files (187 MB) on one phone running Android 11. Contents, sizes and dates were correct with both.
 
@@ -58,7 +59,16 @@ Both were tried with the same 41 files (187 MB) on one phone running Android 11.
 | Phone setup | Choose "File transfer" when connecting | Turn on USB debugging |
 | Access given to the computer | Shared files only | Files, apps and control of the phone |
 
-adb is faster, but any program running as the user could use an approved adb connection to control the phone. File transfer was chosen for that reason.
+adb is faster, but any program running as the user could use an approved adb connection to control the phone. File transfer is the default for that reason.
+
+File transfer proved unreliable with very large folders: one phone failed to list a WhatsApp folder of 52,000 pictures, and once stopped answering until it was reconnected. So the user can choose USB debugging instead:
+
+- The app runs the system's `adb` program (found on the PATH, beside the app, in the Android SDK, or named by `PHOTOS_BACKUP_ADB`). It is not bundled.
+- The setup screen tests the connection, and nothing can start until the phone answers. The phone folder is chosen in the app's own browser, as there is no folder on the computer to pick.
+- Listing runs `find … -exec stat -c '%s %Y %n'` on the phone. Each file is read with `cat` through `adb shell -T`, which passes the contents unchanged and reports failures by its exit status. The usual checks still apply: the size must match, and the copy is read back from the drive.
+- A stuck request can be ended by stopping its `adb` process.
+- The summary reminds the user to turn USB debugging off again.
+- `tests/support/fake-adb` stands in for adb in the tests, running the phone's commands on a local folder.
 
 On GNOME-based desktops, including Cinnamon, the phone appears as a folder under `/run/user/<id>/gvfs/`.
 
@@ -68,7 +78,7 @@ The app needs checks that rsync does not make on its own: reading each copy back
 
 ## Windows
 
-The app builds and its tests run on Windows, but it cannot open a phone there yet. Linux desktops make a phone's files available as an ordinary folder. Windows only offers them to programs through a separate interface, Windows Portable Devices (WPD), and its folder window will not return a phone folder.
+The app builds and its tests run on Windows. A phone can be backed up there with USB debugging, once Google's SDK Platform-Tools are installed; this has not been tried with a real phone yet. File transfer does not work there: Linux desktops make a phone's files available as an ordinary folder. Windows only offers them to programs through a separate interface, Windows Portable Devices (WPD), and its folder window will not return a phone folder.
 
 To support phones, `scan` and `checksum` would need to read through WPD when the source is a phone, and the app would need its own phone folder picker. This needs testing with a real phone on a Windows computer.
 

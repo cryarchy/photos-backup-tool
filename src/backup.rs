@@ -210,19 +210,16 @@ impl<'a> Backup<'a> {
     }
 
     fn require_connected(&self) -> Result<(), Stopped> {
-        for (folder, device) in [
-            (&self.job.phone_root, "phone"),
-            (&self.job.drive_root, "drive"),
-        ] {
-            let folder = folder.clone();
-            supervise(
-                CONNECTION_LIMIT,
-                self.cancel,
-                |()| {},
-                move |_| fs::read_dir(folder).map(drop),
-            )
-            .map_err(|reason| Stopped::waiting_for(device, reason))?
-            .map_err(|_| Stopped(format!("The {device} was disconnected")))?;
+        let source = self.job.source.clone();
+        let drive = self.job.drive_root.clone();
+        let checks: [(Check, &str); 2] = [
+            (Box::new(move || source.check()), "phone"),
+            (Box::new(move || fs::read_dir(drive).map(drop)), "drive"),
+        ];
+        for (check, device) in checks {
+            supervise(CONNECTION_LIMIT, self.cancel, |()| {}, move |_| check())
+                .map_err(|reason| Stopped::waiting_for(device, reason))?
+                .map_err(|_| Stopped(format!("The {device} was disconnected")))?;
         }
         Ok(())
     }
@@ -247,13 +244,16 @@ impl<'a> Backup<'a> {
     }
 
     fn source(&self, pairing: &Pairing) -> PhoneFile<'a> {
-        PhoneFile::open(self.job.phone_root.join(&pairing.source.path), self.cancel)
+        self.job.source.open(&pairing.source.path, self.cancel)
     }
 
     fn destination(&self, pairing: &Pairing) -> PathBuf {
         self.job.drive_root.join(&pairing.destination)
     }
 }
+
+/// Fails if a device can no longer be reached.
+type Check = Box<dyn FnOnce() -> io::Result<()> + Send>;
 
 /// What was learned about the same-sized files already on the drive.
 #[derive(Default)]

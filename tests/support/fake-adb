@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stands in for Android's adb in tests: runs phone commands on this computer.
+# FAKE_ADB_STORAGE, if set, is used in place of the phone's /sdcard.
+case "$1" in
+devices)
+    printf 'List of devices attached\nfake\t%s\n' "${FAKE_ADB_STATE:-device}"
+    exit 0
+    ;;
+esac
+# Called as: adb -s SERIAL shell -T SCRIPT
+script=$5
+if [ -n "$FAKE_ADB_STORAGE" ]; then
+    script=$(printf '%s' "$script" | sed "s#/sdcard#$FAKE_ADB_STORAGE#g")
+fi
+exec sh -c "getprop() { echo 'Test phone'; }; $script"

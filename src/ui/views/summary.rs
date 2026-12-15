@@ -6,7 +6,12 @@ use super::file_lists::{IgnoredList, ProblemList};
 use crate::ui::components::{Button, ButtonKind, Notice, Page, Stat, Stats, Tone};
 
 #[component]
-pub fn SummaryView(report: Report, ignored: Vec<String>, on_done: EventHandler) -> Element {
+pub fn SummaryView(
+    report: Report,
+    ignored: Vec<String>,
+    usb_debugging: bool,
+    on_done: EventHandler,
+) -> Element {
     let outcome = Outcome::of(&report);
     rsx! {
         Page {
@@ -22,6 +27,11 @@ pub fn SummaryView(report: Report, ignored: Vec<String>, on_done: EventHandler) 
                     label: "already there and checked",
                 }
                 Stat { value: format::thousands(report.failed.len()), label: "not backed up" }
+            }
+            if usb_debugging {
+                Notice { tone: Tone::Warning,
+                    "If you are done, turn off USB debugging in the phone's Developer options."
+                }
             }
             ProblemList { problems: report.failed }
             IgnoredList { paths: ignored }

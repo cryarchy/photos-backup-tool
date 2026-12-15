@@ -81,6 +81,8 @@ fn unescape(text: &[u8]) -> Vec<u8> {
     result
 }
 
+pub fn without_window(_command: &mut std::process::Command) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

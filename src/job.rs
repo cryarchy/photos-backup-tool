@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use crate::adb::Adb;
 use crate::backup::{self, Report};
 use crate::drive::{self, DriveRules};
 use crate::failure::Stopped;
 use crate::patience::{SignOfLife, supervise};
-use crate::phone::{self, PhoneScan};
+use crate::phone::{PhoneFolder, PhoneScan, Source};
 use crate::plan::{Different, plan};
 use crate::progress::{Device, OnProgress, Search};
 use crate::scan::{self, OnFound, Scan};
@@ -23,7 +24,7 @@ const LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The two folders and what was found in them.
 #[derive(Debug)]
 pub struct Job {
-    pub(crate) phone_root: PathBuf,
+    pub(crate) source: Source,
     pub(crate) drive_root: PathBuf,
     pub(crate) phone: PhoneScan,
     pub(crate) drive: Scan,
@@ -54,36 +55,38 @@ impl Job {
     /// Looks through both folders without changing them. Set `cancel` from another thread to
     /// stop. The error is worded for the user.
     pub fn prepare(
-        phone_folder: &Path,
+        phone_folder: impl Into<PhoneFolder>,
         backup_folder: &Path,
         cancel: &AtomicBool,
         mut on_search: impl FnMut(Search),
     ) -> Result<Self, String> {
-        let phone_root = open_folder(phone_folder, "phone", cancel)?;
+        let source = open_phone(phone_folder.into(), cancel)?;
         let drive_root = open_folder(backup_folder, "drive", cancel)?;
-        require_separate(&phone_root, &drive_root)?;
-        let drive = look_through(
-            &drive_root,
-            Device::Drive,
-            cancel,
-            &mut on_search,
-            scan::scan,
-        )?;
-        let phone = look_through(
-            &phone_root,
-            Device::Phone,
-            cancel,
-            &mut on_search,
-            phone::scan,
-        )?;
+        if let Some(phone_root) = source.shared() {
+            require_separate(phone_root, &drive_root)?;
+        }
+        let root = drive_root.clone();
+        let drive = look_through(Device::Drive, cancel, &mut on_search, move |on_found| {
+            scan::scan(&root, on_found)
+        })?;
+        let phone_source = source.clone();
+        let phone = look_through(Device::Phone, cancel, &mut on_search, move |on_found| {
+            phone_source.scan(on_found)
+        })?;
         Ok(Self {
             phone,
             drive,
             rules: drive::rules(&drive_root).map_err(|e| unreadable("drive", &e))?,
             free_space: drive::free_space(&drive_root).map_err(|e| unreadable("drive", &e))?,
-            phone_root,
+            source,
             drive_root,
         })
+    }
+
+    /// Whether the phone is reached by USB debugging, which the user may want
+    /// to turn off afterwards.
+    pub fn uses_usb_debugging(&self) -> bool {
+        matches!(self.source, Source::UsbDebugging(..))
     }
 
     pub fn preview(&self) -> Preview {
@@ -131,17 +134,34 @@ fn open_folder(folder: &Path, device: &str, cancel: &AtomicBool) -> Result<PathB
     })
 }
 
+fn open_phone(folder: PhoneFolder, cancel: &AtomicBool) -> Result<Source, String> {
+    let folder = match folder {
+        PhoneFolder::Shared(folder) => {
+            return Ok(Source::Shared(open_folder(&folder, "phone", cancel)?));
+        }
+        PhoneFolder::UsbDebugging(folder) => folder,
+    };
+    let adb = ask("phone", cancel, |()| {}, |_| Ok(Adb::connect()))?.expect("never fails")?;
+    let found = adb.clone();
+    ask(
+        "phone",
+        cancel,
+        |()| {},
+        move |_| found.check_folder(&folder).map(|()| folder),
+    )?
+    .map(|folder| Source::UsbDebugging(adb, folder))
+    .map_err(|_| "The phone folder could not be opened. Check that it still exists".into())
+}
+
 /// Lists a folder with `scan`, reporting everything that it finds.
 fn look_through<T: Send + 'static>(
-    folder: &Path,
     device: Device,
     cancel: &AtomicBool,
     on_search: impl FnMut(Search),
-    scan: fn(&Path, OnFound) -> io::Result<T>,
+    scan: impl FnOnce(OnFound) -> io::Result<T> + Send + 'static,
 ) -> Result<T, String> {
-    let root = folder.to_owned();
     ask(device.name(), cancel, on_search, move |life| {
-        scan(&root, &mut |found| {
+        scan(&mut |found| {
             life.show(Search {
                 device,
                 folder: found.folder.into(),

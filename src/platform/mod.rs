@@ -6,6 +6,7 @@
 //! - `forget_cached`: makes the next read of a file come from the drive
 //! - `rename_without_replacing`: moves a file, failing if the new name is taken
 //! - `save_names`: makes sure that moved files have reached the drive
+//! - `without_window`: keeps a helper program from opening a window
 
 #[cfg(target_os = "linux")]
 mod linux;

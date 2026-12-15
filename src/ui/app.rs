@@ -55,10 +55,15 @@ pub fn App() -> Element {
                 }
             }
         }
-        Screen::Summary { report, ignored } => rsx! {
+        Screen::Summary {
+            report,
+            ignored,
+            usb_debugging,
+        } => rsx! {
             SummaryView {
                 report: report.clone(),
                 ignored: ignored.clone(),
+                usb_debugging: *usb_debugging,
                 on_done: go_to_start,
             }
         },
@@ -74,7 +79,7 @@ fn save(settings: &Settings) {
 
 fn prepare_command(settings: &Settings) -> Option<Command> {
     Some(Command::Prepare {
-        phone_folder: settings.phone_folder.clone()?,
+        phone_folder: settings.phone()?,
         backup_folder: settings.backup_folder.clone()?,
     })
 }

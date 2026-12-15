@@ -264,6 +264,67 @@ summary:focus-visible {
     margin-top: var(--space-s);
 }
 
+/* Choice */
+
+.choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-s);
+}
+
+.choice-option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-s);
+    cursor: pointer;
+}
+
+.choice-option input {
+    margin-top: 4px;
+    accent-color: var(--accent);
+}
+
+.choice-option > span {
+    display: flex;
+    flex-direction: column;
+}
+
+.choice-label {
+    font-weight: 600;
+}
+
+/* Link list */
+
+.link-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.link-list li + li {
+    border-top: 1px solid var(--border);
+}
+
+.link-list button {
+    width: 100%;
+    padding: var(--space-s);
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.link-list button:hover {
+    color: var(--accent);
+}
+
+.link-list button:focus-visible {
+    outline: 2px solid var(--accent);
+}
+
 /* Steps */
 
 .steps {
